@@ -1,0 +1,270 @@
+use super::*;
+use windows_sys::Win32::System::Threading::WaitForSingleObject;
+
+pub struct Options {
+    pub restore: bool,
+    pub auto: bool,
+    pub icons: bool,
+    pub crumbs: bool,
+}
+impl Options {
+    pub fn read(s: &str) -> Self {
+        let enabled = |k: &str| !s.lines().any(|x| x == k);
+        Self {
+            restore: enabled("no-restore"),
+            auto: enabled("no-refresh"),
+            icons: enabled("no-icons"),
+            crumbs: enabled("no-crumbs"),
+        }
+    }
+    fn flags(&self) -> String {
+        [
+            (self.restore, "no-restore"),
+            (self.auto, "no-refresh"),
+            (self.icons, "no-icons"),
+            (self.crumbs, "no-crumbs"),
+        ]
+        .iter()
+        .filter_map(|(on, k)| (!on).then_some(*k))
+        .collect::<Vec<_>>()
+        .join("\n")
+    }
+}
+fn write(file: &Path, s: &str) -> io::Result<()> {
+    fs::create_dir_all(file.parent().unwrap())?;
+    let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
+    fs::write(&tmp, s)?;
+    fs::rename(tmp, file)
+}
+fn encode(tabs: &[Tab], active: usize) -> String {
+    let mut s = format!("{active}\n");
+    for t in tabs {
+        if let Some(p) = t.dir().to_str() {
+            s.push_str(&format!(
+                "{}\t{}\t{}\t{}\t{}\n",
+                t.col,
+                t.rev as u8,
+                t.top,
+                p,
+                t.query.replace(['\r', '\n'], "")
+            ));
+        }
+    }
+    s
+}
+fn decode(s: &str) -> Option<(Vec<Tab>, usize)> {
+    let mut lines = s.lines();
+    let active = lines.next()?.parse::<usize>().ok()?;
+    let tabs: Vec<_> = lines
+        .filter_map(|line| {
+            let mut parts = line.splitn(5, '\t');
+            let col = parts.next()?.parse::<usize>().ok()?.min(2);
+            let rev = parts.next()? == "1";
+            let top = parts.next()?.parse().ok()?;
+            let path = PathBuf::from(parts.next()?);
+            if !path.is_absolute() {
+                return None;
+            }
+            let mut t = Tab::new(path);
+            t.col = col;
+            t.rev = rev;
+            t.top = top;
+            t.query = parts.next()?.into();
+            Some(t)
+        })
+        .collect();
+    if tabs.is_empty() {
+        return None;
+    }
+    let n = active.min(tabs.len() - 1);
+    Some((tabs, n))
+}
+impl App {
+    pub fn save_options(&mut self) {
+        if cfg!(test) {
+            return;
+        }
+        let s = format!(
+            "{}\n{}\n{}\n{}\n",
+            if self.dark { "dark" } else { "light" },
+            if self.vi { "vi" } else { "en" },
+            if self.hidden { "hidden" } else { "visible" },
+            self.options.flags()
+        );
+        if let Err(e) = write(&prefs(), &s) {
+            self.error(&e.to_string())
+        }
+    }
+    pub fn save_session(&mut self) {
+        if cfg!(test) {
+            return;
+        }
+        let content = if self.options.restore {
+            encode(&self.tabs, self.active)
+        } else {
+            String::new()
+        };
+        if let Err(e) = write(&prefs().with_file_name("tabs.txt"), &content) {
+            self.error(&e.to_string())
+        }
+    }
+    pub fn restore_session(&mut self) {
+        if self.options.restore && std::env::args_os().nth(1).is_none() && !cfg!(test) {
+            if let Some((tabs, index)) = fs::read_to_string(prefs().with_file_name("tabs.txt"))
+                .ok()
+                .and_then(|s| decode(&s))
+            {
+                self.tabs = tabs;
+                self.active = index;
+            }
+        }
+    }
+    pub fn reopen(&mut self) {
+        if let Some((pos, t)) = self.closed.pop() {
+            let at = pos.min(self.tabs.len());
+            self.tabs.insert(at, t);
+            self.choose(at)
+        }
+    }
+    pub fn toggle_settings(&mut self) {
+        self.settings = !self.settings;
+        self.address = false;
+        self.hover = Act::None;
+        self.tip = false;
+        self.hits.clear();
+        self.layout();
+        self.repaint()
+    }
+    pub fn option(&mut self, i: usize) {
+        match i {
+            0 => {
+                self.dark = !self.dark;
+                self.theme()
+            }
+            1 => {
+                self.vi = !self.vi;
+                self.sync()
+            }
+            2 => {
+                self.options.restore = !self.options.restore;
+                self.save_session()
+            }
+            3 => {
+                self.options.auto = !self.options.auto;
+                self.start()
+            }
+            4 => self.options.icons = !self.options.icons,
+            5 => self.options.crumbs = !self.options.crumbs,
+            6 => {
+                self.hidden = !self.hidden;
+                self.filter()
+            }
+            _ => return,
+        }
+        self.save_options();
+        self.repaint()
+    }
+    pub fn refresh_changes(&mut self) {
+        if self.loading
+            || self.busy
+            || self.dialog.is_some()
+            || self.settings
+            || self.sweep.is_some()
+            || self.drag
+            || self.pending_drag.is_some()
+            || self.refreshing
+        {
+            return;
+        }
+        if self.watch.as_ref().is_some_and(Watch::changed) {
+            self.refreshing = true;
+            let (dir, tx, hw, id) = (
+                self.t().dir().to_owned(),
+                self.tx.clone(),
+                self.w as usize,
+                self.generation,
+            );
+            let mut sort = Tab::new(PathBuf::new());
+            sort.col = self.t().col;
+            sort.rev = self.t().rev;
+            thread::spawn(move || {
+                let mut result = scan(&dir);
+                if let Ok(v) = &mut result {
+                    sort.sort(v)
+                }
+                let _ = tx.send(Event::Updated(id, sort.col, sort.rev, result));
+                unsafe {
+                    PostMessageW(hw as HWND, WAKE, 0, 0);
+                }
+            });
+        }
+    }
+}
+// FindFirstChangeNotification waits in the kernel. The UI only polls the
+// handle, never the directory. One notification coalesces a burst of writes.
+pub struct Watch(usize);
+impl Watch {
+    pub fn new(path: &Path) -> Option<Self> {
+        unsafe {
+            let h = FindFirstChangeNotificationW(
+                wide(path).as_ptr(),
+                0,
+                FILE_NOTIFY_CHANGE_FILE_NAME
+                    | FILE_NOTIFY_CHANGE_DIR_NAME
+                    | FILE_NOTIFY_CHANGE_LAST_WRITE
+                    | FILE_NOTIFY_CHANGE_ATTRIBUTES
+                    | FILE_NOTIFY_CHANGE_SIZE,
+            );
+            (h != INVALID_HANDLE_VALUE && !h.is_null()).then_some(Self(h as usize))
+        }
+    }
+    fn changed(&self) -> bool {
+        unsafe {
+            let h = self.0 as HANDLE;
+            if WaitForSingleObject(h, 0) != WAIT_OBJECT_0 {
+                return false;
+            }
+            FindNextChangeNotification(h);
+            true
+        }
+    }
+}
+impl Drop for Watch {
+    fn drop(&mut self) {
+        unsafe {
+            FindCloseChangeNotification(self.0 as HANDLE);
+        }
+    }
+}
+#[test]
+fn session_round_trip() {
+    let mut t = Tab::new(PathBuf::from(r"D:\Đồ án"));
+    t.query = "tài liệu".into();
+    t.top = 7;
+    t.col = 2;
+    t.rev = true;
+    let (v, i) = decode(&encode(&[Tab::new(home()), t], 1)).unwrap();
+    assert_eq!(i, 1);
+    assert_eq!(v[i].dir(), Path::new(r"D:\Đồ án"));
+    assert_eq!(v[i].query, "tài liệu");
+    assert_eq!(v[i].top, 7);
+    assert!(v[i].rev);
+    assert!(decode("").is_none());
+    let mut options = Options::read("");
+    options.icons = false;
+    assert!(!Options::read(&options.flags()).icons);
+}
+#[test]
+fn detects_writes() {
+    let root = std::env::temp_dir().join(format!("tf-watch-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let w = Watch::new(&root).unwrap();
+    fs::write(root.join("sample"), "data").unwrap();
+    assert_eq!(
+        unsafe { WaitForSingleObject(w.0 as HANDLE, 2000) },
+        WAIT_OBJECT_0
+    );
+    assert!(w.changed());
+    drop(w);
+    fs::remove_dir_all(root).unwrap();
+}

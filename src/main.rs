@@ -1,10 +1,15 @@
 #![windows_subsystem = "windows"]
+mod clipboard;
+mod drag;
+mod icons;
 mod model;
 mod quick;
 mod selection;
 mod shell;
+mod state;
 mod typeahead;
 mod ui;
+mod undo;
 use model::*;
 use std::{
     ffi::OsStr,
@@ -149,14 +154,24 @@ enum Act {
     Sort(usize),
     Row(usize),
     ToggleAll,
+    Settings,
+    OptionAt(usize),
+    Crumb(usize),
+    Ancestors,
+    Undo,
+    Reopen,
     Ok,
     Cancel,
     Scroll,
 }
 enum Event {
+    Undone(Vec<undo::Undo>, Option<String>),
     Shell(u64, shell::Request, i32),
-    Scan(u64, io::Result<Vec<Entry>>),
-    Done(Vec<(PathBuf, io::Error)>),
+    Scan(u64, io::Result<Vec<Entry>>, Option<state::Watch>),
+    Updated(u64, usize, bool, io::Result<Vec<Entry>>),
+    Icon(std::ffi::OsString, Option<icons::Icon>),
+    Dropped(Vec<PathBuf>, PathBuf, bool),
+    Done(undo::Outcome),
 }
 struct App {
     w: HWND,
@@ -189,6 +204,16 @@ struct App {
     busy: bool,
     drag: bool,
     err: String,
+    settings: bool,
+    options: state::Options,
+    closed: Vec<(usize, Tab)>,
+    address: bool,
+    icons: icons::Icons,
+    refreshing: bool,
+    watch: Option<state::Watch>,
+    clip_seq: u32,
+    undo: Vec<Vec<undo::Undo>>,
+    pending_drag: Option<(usize, i32, i32)>,
 }
 impl App {
     fn t(&self) -> &Tab {
@@ -250,12 +275,18 @@ impl App {
     }
     fn start(&mut self) {
         self.typeahead.clear();
+        self.address = false;
+        self.loading = true;
+        self.layout();
+        self.pending_drag = None;
+        self.watch = None;
+        self.refreshing = false;
+        drag::clear();
         self.sync();
         self.stop_sweep();
         self.hits.clear();
         self.drag = false;
         self.generation += 1;
-        self.loading = true;
         self.data.clear();
         self.rows.clear();
         self.err.clear();
@@ -265,9 +296,17 @@ impl App {
             self.tx.clone(),
             self.w as usize,
         );
+        let auto = self.options.auto;
+        let mut sort = Tab::new(PathBuf::new());
+        sort.col = self.t().col;
+        sort.rev = self.t().rev;
         thread::spawn(move || {
-            let result = scan(&dir);
-            let _ = tx.send(Event::Scan(id, result));
+            let watch = if auto { state::Watch::new(&dir) } else { None };
+            let mut result = scan(&dir);
+            if let Ok(v) = &mut result {
+                sort.sort(v);
+            }
+            let _ = tx.send(Event::Scan(id, result, watch));
             unsafe {
                 PostMessageW(hw as HWND, WAKE, 0, 0);
             }
@@ -279,7 +318,7 @@ impl App {
         self.rows = self.t().filter(&self.data, self.hidden);
         self.stop_sweep();
         let t = &mut self.tabs[self.active];
-        if !self.loading {
+        if !self.loading && !t.selected.is_empty() {
             t.selected = self
                 .rows
                 .iter()
@@ -299,11 +338,11 @@ impl App {
     fn complete(&mut self) {
         while let Ok(e) = self.rx.try_recv() {
             match e {
-                Event::Scan(id, r) if id == self.generation => {
+                Event::Scan(id, r, watch) if id == self.generation => {
+                    self.watch = watch;
                     self.loading = false;
                     match r {
-                        Ok(mut v) => {
-                            self.t().sort(&mut v);
+                        Ok(v) => {
                             self.data = v;
                             self.filter()
                         }
@@ -315,15 +354,63 @@ impl App {
                     }
                 }
                 Event::Shell(id, req, code) => self.shell_result(id, req, code),
-                Event::Done(r) => {
+                Event::Icon(key, icon) => {
+                    self.icons.loaded(key, icon);
+                    self.repaint()
+                }
+                Event::Updated(id, col, rev, result) if id == self.generation => {
+                    self.refreshing = false;
+                    if self.sweep.is_some() || self.pending_drag.is_some() {
+                        self.start();
+                        continue;
+                    }
+                    match result {
+                        Ok(mut v) => {
+                            if (col, rev) != (self.t().col, self.t().rev) {
+                                self.t().sort(&mut v);
+                            }
+                            self.data = v;
+                            self.err.clear();
+                            self.filter()
+                        }
+                        Err(e) => {
+                            self.err = e.to_string();
+                            self.data.clear();
+                            self.filter()
+                        }
+                    }
+                }
+                Event::Dropped(paths, dir, cut) => {
+                    if !self.busy {
+                        self.begin_transfer(paths, dir, cut, None)
+                    }
+                }
+                Event::Undone(items, err) => {
                     self.busy = false;
-                    let total = self.clip.as_ref().map_or(0, |x| x.0.len());
-                    if self.clip.as_ref().is_some_and(|c| c.1) {
-                        self.clip = if r.is_empty() {
-                            None
-                        } else {
-                            Some((r.iter().map(|x| x.0.clone()).collect(), true))
-                        };
+                    self.remember(items);
+                    self.start();
+                    if let Some(e) = err {
+                        self.error(&e)
+                    }
+                }
+                Event::Done(out) => {
+                    self.busy = false;
+                    let total = out.total;
+                    self.remember(out.undo);
+                    let r = out.failed;
+                    if let Some(seq) = out.sequence {
+                        if clipboard::sequence() == seq {
+                            if r.is_empty() {
+                                clipboard::clear_cut(self.w, seq);
+                                self.clip = None
+                            } else {
+                                let failed: Vec<_> = r.iter().map(|x| x.0.clone()).collect();
+                                if clipboard::write(self.w, &failed, true, Some(seq)).is_ok() {
+                                    self.clip = Some((failed, true));
+                                    self.clip_seq = clipboard::sequence();
+                                }
+                            }
+                        }
                     }
                     if !r.is_empty() {
                         let details = r
@@ -369,7 +456,11 @@ impl App {
             self.quit();
             return;
         }
-        self.tabs.remove(n);
+        let removed = self.tabs.remove(n);
+        if self.closed.len() >= 20 {
+            self.closed.remove(0);
+        }
+        self.closed.push((n, removed));
         if n < self.active {
             self.active -= 1
         } else if n == self.active {
@@ -379,11 +470,13 @@ impl App {
     fn quit(&mut self) {
         if self.busy {
             self.error(self.l(
-                "Wait for the transfer to finish.",
-                "Hãy chờ sao chép hoàn tất.",
+                "Wait for the operation to finish.",
+                "Hãy chờ thao tác hoàn tất.",
             ))
         } else {
             unsafe {
+                self.save_session();
+                windows_sys::Win32::System::Ole::RevokeDragDrop(self.w);
                 DestroyWindow(self.w);
             }
         }
@@ -493,12 +586,21 @@ impl App {
         if ok {
             let result =
                 target(self.t().dir(), &text(self.edits[2])).and_then(|dst| match &self.dialog {
-                    Some(Some(src)) => rename(src, &dst),
-                    _ => fs::create_dir(dst),
+                    Some(Some(src)) => {
+                        rename(src, &dst)?;
+                        Ok(undo::Undo::moved(src.clone(), dst).ok())
+                    }
+                    _ => {
+                        fs::create_dir(&dst)?;
+                        Ok(undo::Undo::created(dst).ok())
+                    }
                 });
             if let Err(e) = result {
                 self.error(&e.to_string());
                 return;
+            }
+            if let Ok(Some(item)) = result {
+                self.remember(vec![item])
             }
             self.start()
         }
@@ -515,21 +617,19 @@ impl App {
         if !self.prompt(ui::Notice::trash(&paths)) {
             return;
         }
-        unsafe {
-            let src = selection::shell_list(&paths);
-            let mut op = SHFILEOPSTRUCTW {
-                hwnd: self.w,
-                wFunc: FO_DELETE,
-                pFrom: src.as_ptr(),
-                fFlags: FOF_ALLOWUNDO as _,
-                ..Default::default()
-            };
-            let result = SHFileOperationW(&mut op);
-            if result != 0 {
-                self.error(&format!("Shell error {result}"))
+        let mut items = paths
+            .iter()
+            .filter_map(|p| undo::Undo::deleted(p).ok())
+            .collect::<Vec<_>>();
+        let result = undo::recycle(self.w, &paths);
+        items.retain(|item| item.missing());
+        self.remember(items);
+        if let Err(e) = result {
+            if e.kind() != io::ErrorKind::Interrupted {
+                self.error(&e.to_string())
             }
-            self.start()
         }
+        self.start()
     }
     fn action(&mut self, a: Act) {
         self.typeahead.clear();
@@ -550,7 +650,28 @@ impl App {
         unsafe {
             SetFocus(self.w);
         }
+        if self.address && a != Path {
+            self.address = false;
+            self.layout()
+        }
+        if self.settings {
+            match a {
+                OptionAt(i) => self.option(i),
+                Settings | Cancel | None => self.toggle_settings(),
+                _ => (),
+            }
+            return;
+        }
         match a {
+            Settings => self.toggle_settings(),
+            Ancestors => self.ancestors_menu(),
+            Crumb(i) => {
+                if let Some(p) = self.t().dir().ancestors().nth(i) {
+                    self.open(p.into(), false)
+                }
+            }
+            Undo if !self.busy => self.undo_last(),
+            Reopen => self.reopen(),
             PinHere => self.set_pin(self.t().dir().to_owned(), !self.pinned(self.t().dir())),
             Pinned(i) => {
                 if let Some(dir) = self.pins.get(i) {
@@ -574,19 +695,7 @@ impl App {
                 } else {
                     self.vi = !self.vi
                 }
-                let p = prefs();
-                if let Err(e) = fs::create_dir_all(p.parent().unwrap()).and_then(|_| {
-                    fs::write(
-                        p,
-                        format!(
-                            "{}\n{}\n",
-                            if self.dark { "dark" } else { "light" },
-                            if self.vi { "vi" } else { "en" }
-                        ),
-                    )
-                }) {
-                    self.error(&e.to_string())
-                }
+                self.save_options();
                 self.sync()
             }
             Back | Forward => {
@@ -607,12 +716,16 @@ impl App {
             }
             Refresh => self.start(),
             Path | Search => unsafe {
+                if a == Path {
+                    self.address = true;
+                    self.layout();
+                }
                 let e = self.edits[(a == Search) as usize];
                 SetFocus(e);
                 SendMessageW(e, 0xb1, 0, -1);
             },
-            New => self.name(Option::None),
-            Rename => {
+            New if !self.busy => self.name(Option::None),
+            Rename if !self.busy => {
                 if let Some(p) = self.selected() {
                     self.name(Some(p))
                 }
@@ -620,28 +733,28 @@ impl App {
             Copy | Cut if !self.busy => {
                 let paths = self.chosen();
                 if !paths.is_empty() {
+                    if let Err(e) = clipboard::write(self.w, &paths, a == Cut, Option::None) {
+                        self.error(&e.to_string());
+                        return;
+                    }
+                    self.clip_seq = clipboard::sequence();
                     self.clip = Some((paths, a == Cut))
                 }
             }
-            Paste if !self.busy => {
-                if let Some((src, cut)) = self.clip.clone() {
-                    let (dir, tx, hw) =
-                        (self.t().dir().to_owned(), self.tx.clone(), self.w as usize);
-                    self.busy = true;
-                    thread::spawn(move || {
-                        let _ = tx.send(Event::Done(selection::batch(src, &dir, cut)));
-                        unsafe {
-                            PostMessageW(hw as HWND, WAKE, 0, 0);
-                        }
-                    });
+            Paste if !self.busy => match clipboard::read(self.w) {
+                Result::Ok((paths, cut, seq)) if !paths.is_empty() => {
+                    self.begin_transfer(paths, self.t().dir().to_owned(), cut, cut.then_some(seq))
                 }
-            }
+                Err(e) => self.error(&e.to_string()),
+                _ => (),
+            },
             Trash if !self.busy => self.trash(self.chosen()),
             Hidden => {
                 self.hidden = !self.hidden;
+                self.save_options();
                 self.filter()
             }
-            Sort(c) => {
+            Sort(c) if !self.loading => {
                 let t = &mut self.tabs[self.active];
                 t.rev = t.col == c && !t.rev;
                 t.col = c;
@@ -673,6 +786,12 @@ impl App {
         if ctrl || matches!(k, 33..=40) {
             self.typeahead.clear()
         }
+        if self.settings {
+            if k == 27 || ctrl && k == 188 {
+                self.toggle_settings()
+            }
+            return true;
+        }
         if k == 65 && ctrl {
             if self.edits.contains(&focus) {
                 unsafe {
@@ -692,6 +811,8 @@ impl App {
             return true;
         }
         let a = match k {
+            188 if ctrl => Act::Settings,
+            84 if ctrl && shift => Act::Reopen,
             84 if ctrl => Act::Plus,
             87 if ctrl => Act::Close(self.active),
             9 if ctrl => Act::Tab(
@@ -722,6 +843,8 @@ impl App {
                 return true;
             }
             27 if focus != self.w => {
+                self.address = false;
+                self.layout();
                 self.sync();
                 unsafe {
                     SetFocus(self.w);
@@ -737,6 +860,7 @@ impl App {
             8 => Act::Up,
             113 => Act::Rename,
             46 => Act::Trash,
+            90 if ctrl => Act::Undo,
             67 if ctrl => Act::Copy,
             88 if ctrl => Act::Cut,
             86 if ctrl => Act::Paste,
@@ -773,6 +897,29 @@ impl App {
             .rev()
             .find(|(r, _)| x >= r.left && x < r.right && y >= r.top && y < r.bottom)
             .map_or(Act::None, |h| h.1);
+        if let Some((n, sx, sy)) = self.pending_drag {
+            if msg == WM_MOUSEMOVE && (x - sx).abs().max((y - sy).abs()) > 5 {
+                self.pending_drag = None;
+                unsafe {
+                    if GetCapture() != self.w {
+                        return;
+                    }
+                    ReleaseCapture();
+                    if drag::begin(self.w, &self.chosen()).is_err() {
+                        self.error(self.l(
+                            "Unable to drag this selection.",
+                            "Không thể kéo các mục này.",
+                        ))
+                    }
+                }
+                self.repaint();
+                return;
+            }
+            if msg == WM_LBUTTONUP {
+                self.pending_drag = None;
+                self.pick(n, false, false, false);
+            }
+        }
         if msg == WM_MOUSEMOVE && self.sweep.is_some() {
             self.sweep_to(Some(y));
             return;
@@ -817,6 +964,23 @@ impl App {
                 if let Act::Row(n) = a {
                     unsafe {
                         SetFocus(self.w);
+                        if x >= 270
+                            && x < self.width - 379
+                            && GetKeyState(VK_CONTROL as i32) >= 0
+                            && GetKeyState(VK_SHIFT as i32) >= 0
+                            && !self.busy
+                        {
+                            if !self
+                                .rows
+                                .get(n)
+                                .is_some_and(|&j| self.t().selected.contains(&self.data[j].path))
+                            {
+                                self.pick(n, false, false, false)
+                            }
+                            self.pending_drag = Some((n, x, y));
+                            SetCapture(self.w);
+                            return;
+                        }
                         self.pick(
                             n,
                             x < 270 || GetKeyState(VK_CONTROL as i32) < 0,
@@ -888,8 +1052,13 @@ impl App {
         }
     }
     unsafe fn run(&mut self) {
+        self.restore_session();
         self.layout();
         self.theme();
+        if !drag::register(self.w, self.tx.clone()) {
+            self.error(self.l("Could not enable drag and drop.", "Không thể bật kéo thả."))
+        }
+        SetTimer(self.w, 58, 180, None);
         self.start();
         ShowWindow(
             self.w,
@@ -909,7 +1078,7 @@ impl App {
             if m.message == WM_KEYDOWN && self.key(m.wParam) {
                 continue;
             }
-            if m.message == WM_MOUSEWHEEL && self.dialog.is_none() {
+            if m.message == WM_MOUSEWHEEL && self.dialog.is_none() && !self.settings {
                 let delta = -((m.wParam >> 16) as i16 as i32).signum() * 3;
                 let mut p = m.pt;
                 ScreenToClient(self.w, &mut p);
@@ -937,6 +1106,24 @@ impl App {
                         }
                         continue;
                     }
+                    WM_TIMER if m.wParam == 58 => {
+                        if self.pending_drag.is_some() && GetCapture() != self.w {
+                            self.pending_drag = None
+                        }
+                        let seq = clipboard::sequence();
+                        if seq != self.clip_seq {
+                            self.clip_seq = seq;
+                            self.clip = None;
+                            self.repaint()
+                        }
+                        if self.address && GetFocus() != self.edits[0] {
+                            self.address = false;
+                            self.layout();
+                            self.repaint()
+                        }
+                        self.refresh_changes();
+                        continue;
+                    }
                     #[cfg(test)]
                     WM_TIMER if m.wParam == 42 => {
                         if self.loading {
@@ -956,7 +1143,7 @@ impl App {
                                 );
                                 self.reveal(0);
                                 self.action(Act::None);
-                                self.mouse(WM_LBUTTONDOWN, 330, 272);
+                                self.mouse(WM_LBUTTONDOWN, 250, 272);
                                 self.mouse(WM_MOUSEMOVE, 330, 380);
                                 assert_eq!(self.chosen().len(), 4);
                                 self.mouse(WM_MOUSEMOVE, 330, 312);
@@ -1112,7 +1299,7 @@ impl App {
     }
 }
 unsafe fn main_ui() {
-    let _ = CoInitializeEx(null_mut(), COINIT_APARTMENTTHREADED as _);
+    let _ = windows_sys::Win32::System::Ole::OleInitialize(null());
     let instance = GetModuleHandleW(null());
     let name = wide("TurboFilesNative");
     let wc = WNDCLASSW {
@@ -1185,7 +1372,17 @@ unsafe fn main_ui() {
         tip: false,
         dark: pref.lines().any(|s| s == "dark"),
         vi: pref.lines().any(|s| s == "vi"),
-        hidden: false,
+        settings: false,
+        options: state::Options::read(&pref),
+        closed: vec![],
+        address: false,
+        icons: icons::Icons::new(w, tx.clone()),
+        refreshing: false,
+        watch: None,
+        clip_seq: 0,
+        undo: vec![],
+        pending_drag: None,
+        hidden: pref.lines().any(|s| s == "hidden"),
         clip: None,
         sweep: None,
         typeahead: Default::default(),
@@ -1211,7 +1408,7 @@ unsafe fn main_ui() {
     for f in fonts {
         DeleteObject(f);
     }
-    CoUninitialize();
+    windows_sys::Win32::System::Ole::OleUninitialize();
 }
 fn import_settings(base: &Path) -> io::Result<()> {
     use std::io::Write;

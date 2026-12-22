@@ -199,14 +199,20 @@ impl App {
                 );
                 ShowWindow(
                     self.edits[i],
-                    if self.notice.is_none() && (i == 2) == self.dialog.is_some() {
+                    if !self.settings
+                        && (i != 0 || self.address || !self.options.crumbs)
+                        && self.notice.is_none()
+                        && (i == 2) == self.dialog.is_some()
+                    {
                         SW_SHOW
                     } else {
                         SW_HIDE
                     },
                 );
             }
-            self.scroll(0)
+            if !self.loading {
+                self.scroll(0)
+            }
         }
     }
     pub unsafe fn paint(&mut self, out: HDC, save: bool) {
@@ -243,6 +249,7 @@ impl App {
         if let Some(n) = &self.notice {
             n.draw(self, &mut d)
         }
+        drag::targets(self, &d.hits);
         self.hits = d.hits;
         BitBlt(out, 0, 0, w, h, dc, 0, 0, SRCCOPY);
         SelectObject(dc, old);
@@ -405,7 +412,11 @@ impl App {
                 4,
             );
         }
-        let available = right - 238 - 198;
+        if self.settings {
+            self.settings_panel(d);
+            return;
+        }
+        let available = right - 238 - 238;
         let tw = (available / self.tabs.len() as i32).clamp(108, 194);
         let first = (self.active + 1).saturating_sub((available / tw) as usize);
         let mut x = 238;
@@ -445,9 +456,9 @@ impl App {
             x += tw;
         }
         d.button(rect(x, 12, 36, 36), Plus, 0xe710, "", true, false);
-        d.button(rect(right - 156, 12, 36, 36), All, 0xe70d, "", true, false);
+        d.button(rect(right - 196, 12, 36, 36), All, 0xe70d, "", true, false);
         d.button(
-            rect(right - 118, 12, 36, 36),
+            rect(right - 156, 12, 36, 36),
             Theme,
             if self.dark { 0xe706 } else { 0xe708 },
             "",
@@ -455,10 +466,18 @@ impl App {
             false,
         );
         d.button(
-            rect(right - 76, 12, 76, 36),
+            rect(right - 116, 12, 76, 36),
             Lang,
             0xe774,
             l("EN", "VI"),
+            true,
+            false,
+        );
+        d.button(
+            rect(right - 36, 12, 36, 36),
+            Settings,
+            0xe713,
+            "",
             true,
             false,
         );
@@ -490,6 +509,10 @@ impl App {
                 if i == 0 { 0xe8a7 } else { 0xe721 },
                 muted,
             );
+            if i == 0 && self.options.crumbs && !self.address {
+                self.breadcrumbs(d, r);
+                continue;
+            }
             if self.notice.is_some() || unsafe { IsWindowVisible(self.w) } == 0 {
                 d.label(
                     rect(r.left + 38, 64, r.right - r.left - 46, 38),
@@ -501,10 +524,26 @@ impl App {
             }
         }
         d.label(
-            rect(240, 117, right - 240, 42),
+            rect(240, 117, right - 336, 42),
             &self.title(self.t().dir()),
             3,
             ink,
+            false,
+        );
+        d.button(
+            rect(right - 84, 120, 38, 35),
+            Undo,
+            0xe7a7,
+            "",
+            !self.undo.is_empty() && !self.busy,
+            false,
+        );
+        d.button(
+            rect(right - 38, 120, 38, 35),
+            Reopen,
+            0xe8a7,
+            "",
+            !self.closed.is_empty(),
             false,
         );
         let count = if self.loading {
@@ -523,7 +562,7 @@ impl App {
                 0xe77f,
                 l("Paste", "Dán"),
                 76,
-                self.clip.is_some() && !self.busy,
+                (self.clip.is_some() || clipboard::available()) && !self.busy,
             ),
             (Rename, 0xe8ac, l("Rename", "Đổi tên"), 98, count == 1),
             (Trash, 0xe74d, l("Delete", "Xóa"), 88, sel && !self.busy),
@@ -616,7 +655,8 @@ impl App {
             } else if self.hover == Row(n) {
                 d.fill(r, d.soft, 10)
             }
-            if f.dir {
+            if self.options.icons && self.icons.draw(d.dc, f, 279, y + 10) {
+            } else if f.dir {
                 d.folder(276, y + 9, 22)
             } else {
                 let (glyph, col) = match f.key.rsplit('.').next().unwrap_or("") {
@@ -686,7 +726,9 @@ impl App {
                 "mục"
             )
         );
-        if let Some((p, cut)) = &self.clip {
+        if self.busy {
+            s += l("     •     Working…", "     •     Đang xử lý…")
+        } else if let Some((p, cut)) = &self.clip {
             s += &format!(
                 "     •     {}   {}",
                 if self.busy {
@@ -723,6 +765,10 @@ impl App {
                 PinHere => l("Pin current folder", "Ghim thư mục hiện tại"),
                 Unpin(_) => l("Unpin", "Bỏ ghim"),
                 Pinned(_) => path_hint.as_deref().unwrap_or(""),
+                Settings => l("Settings (Ctrl+,)", "Cài đặt (Ctrl+,)"),
+                Reopen => l("Reopen tab (Ctrl+Shift+T)", "Mở lại thẻ (Ctrl+Shift+T)"),
+                Undo => l("Undo (Ctrl+Z)", "Hoàn tác (Ctrl+Z)"),
+                Ancestors => l("Parent folders", "Thư mục cha"),
                 ToggleAll => l("Select all (Ctrl+A)", "Chọn tất cả (Ctrl+A)"),
                 Plus => l("New tab (Ctrl+T)", "Thẻ mới (Ctrl+T)"),
                 Close(_) => l("Close tab (Ctrl+W)", "Đóng thẻ (Ctrl+W)"),
@@ -831,8 +877,190 @@ impl App {
                 }
                 self.notice = Some(Notice::trash(&self.chosen()));
             }
+            self.settings = std::env::args_os().any(|v| v == "--settings-preview");
+            self.paint(dc, false);
+            for _ in 0..30 {
+                if self.icons.ready() {
+                    break;
+                }
+                thread::sleep(std::time::Duration::from_millis(10));
+                self.complete();
+            }
             self.paint(dc, true);
         }
         ReleaseDC(self.w, dc);
+    }
+}
+
+impl App {
+    fn breadcrumbs(&self, d: &mut Draw, r: RECT) {
+        let room = r.right - r.left - 54;
+        let mut parts = Vec::new();
+        let mut sum = 0;
+        let dir = self.t().dir();
+        let mut ancestors = dir.ancestors().enumerate().peekable();
+        while let Some((n, p)) = ancestors.next() {
+            let name = p.file_name().unwrap_or(p.as_os_str()).to_string_lossy();
+            let mut bounds = RECT::default();
+            unsafe {
+                SelectObject(d.dc, d.f[1]);
+                let mut s = wide(name.as_ref());
+                DrawTextW(
+                    d.dc,
+                    s.as_mut_ptr(),
+                    -1,
+                    &mut bounds,
+                    DT_CALCRECT | DT_NOPREFIX | DT_SINGLELINE,
+                );
+            }
+            let width = (bounds.right + 18).min(210);
+            let reserve = if ancestors.peek().is_some() { 40 } else { 0 };
+            if sum + width + reserve > room {
+                if parts.is_empty() {
+                    parts.push((n, name, (room - reserve).max(35)));
+                } else {
+                    parts.push((usize::MAX, "…".into(), 24))
+                }
+                if n == 0 && reserve > 0 {
+                    parts.push((usize::MAX, "…".into(), 24))
+                }
+                break;
+            }
+            parts.push((n, name, width));
+            sum += width + 16;
+        }
+        let mut x = r.left + 34;
+        for (n, name, width) in parts.into_iter().rev() {
+            let a = if n == usize::MAX {
+                Act::Ancestors
+            } else {
+                Act::Crumb(n)
+            };
+            let b = rect(x, r.top + 4, width, 30);
+            d.hit(b, a);
+            if self.hover == a {
+                d.fill(b, d.pale, 10)
+            }
+            d.label(
+                b,
+                &name,
+                if n == 0 { 1 } else { 0 },
+                if n == 0 { d.ink } else { d.muted },
+                true,
+            );
+            x += width;
+            if n != 0 {
+                d.label(rect(x, r.top, 16, 38), "›", 2, d.muted, true);
+                x += 16;
+            }
+        }
+    }
+    pub fn ancestors_menu(&mut self) {
+        unsafe {
+            let m = CreatePopupMenu();
+            let mut pt = POINT::default();
+            GetCursorPos(&mut pt);
+            for (n, p) in self.t().dir().ancestors().enumerate().skip(1) {
+                AppendMenuW(
+                    m,
+                    0,
+                    n,
+                    wide(p.to_string_lossy().replace('&', "&&")).as_ptr(),
+                );
+            }
+            let id = TrackPopupMenu(
+                m,
+                TPM_RETURNCMD | TPM_RIGHTBUTTON,
+                pt.x,
+                pt.y,
+                0,
+                self.w,
+                null(),
+            );
+            DestroyMenu(m);
+            if id > 0 {
+                self.action(Act::Crumb(id as usize))
+            }
+        }
+    }
+    fn settings_panel(&self, d: &mut Draw) {
+        d.hits.clear();
+        let x = 248;
+        let w = (self.width - 286).min(850);
+        let l = |en, vi| self.l(en, vi);
+        d.button(
+            rect(x, 17, 118, 36),
+            Act::Settings,
+            0xe72b,
+            l("Back", "Quay lại"),
+            true,
+            false,
+        );
+        d.label(
+            rect(x + 6, 62, w - 12, 40),
+            l("Settings", "Cài đặt"),
+            3,
+            d.ink,
+            false,
+        );
+        let rh = ((self.height - 134) / 7).clamp(42, 68);
+        for (i, (label, icon, on)) in [
+            (l("Dark mode", "Giao diện tối"), 0xe708, self.dark),
+            (l("Language", "Ngôn ngữ"), 0xe774, self.vi),
+            (
+                l("Restore tabs on startup", "Khôi phục thẻ khi mở ứng dụng"),
+                0xe8a7,
+                self.options.restore,
+            ),
+            (
+                l("Refresh when files change", "Tự làm mới khi tệp thay đổi"),
+                0xe72c,
+                self.options.auto,
+            ),
+            (
+                l("Windows file icons", "Biểu tượng tệp của Windows"),
+                0xe8a5,
+                self.options.icons,
+            ),
+            (
+                l("Clickable folder path", "Thanh đường dẫn có thể nhấp"),
+                0xe838,
+                self.options.crumbs,
+            ),
+            (l("Show hidden items", "Hiện mục ẩn"), 0xe7b3, self.hidden),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let y = 116 + i as i32 * rh;
+            let a = Act::OptionAt(i);
+            let row = rect(x, y, w, rh - 5);
+            d.hit(row, a);
+            d.fill(row, if self.hover == a { d.pale } else { d.soft }, 14);
+            d.icon(rect(x + 9, y, 42, rh - 5), icon, d.blue);
+            d.label(rect(x + 57, y, w - 210, rh - 5), label, 1, d.ink, false);
+            if i == 1 {
+                d.label(
+                    rect(x + w - 156, y, 135, rh - 5),
+                    l("English    ›", "Tiếng Việt    ›"),
+                    1,
+                    d.blue,
+                    true,
+                )
+            } else {
+                let tx = x + w - 68;
+                let ty = y + (rh - 5) / 2 - 11;
+                d.fill(
+                    rect(tx, ty, 44, 23),
+                    if on { 0x275bd9 } else { 0x78869c },
+                    23,
+                );
+                d.fill(
+                    rect(tx + if on { 24 } else { 3 }, ty + 3, 17, 17),
+                    0xffffff,
+                    17,
+                );
+            }
+        }
     }
 }

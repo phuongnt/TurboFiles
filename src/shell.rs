@@ -662,3 +662,123 @@ fn selection_transport() {
     req.paths.push(PathBuf::from(r"D:\other\test.txt"));
     assert!(Request::decode(&req.encode()).is_none());
 }
+
+// Provide the same IDataObject that Explorer uses for a filesystem selection.
+pub unsafe fn data_object(w: HWND, paths: &[PathBuf]) -> Result<*mut c_void, i32> {
+    let dir = paths.first().and_then(|p| p.parent()).ok_or(-1)?;
+    let root = Pidl::new(dir)?;
+    let folder = Com::get(|out| SHBindToObject(null_mut(), root.0, null_mut(), &FOLDER, out))?;
+    let ids = paths
+        .iter()
+        .map(|p| Pidl::new(p))
+        .collect::<Result<Vec<_>, _>>()?;
+    let children: Vec<_> = ids.iter().map(|id| ILFindLastID(id.0)).collect();
+    let iid = GUID::from_u128(0x0000010e_0000_0000_c000_000000000046);
+    let obj = Com::get(
+        |out| call!(folder.0,10,(HWND,u32,*const *mut ITEMIDLIST,*const GUID,*mut u32,*mut Raw)->i32,w,children.len()as u32,children.as_ptr(),&iid,null_mut(),out),
+    )?;
+    let raw = obj.0;
+    std::mem::forget(obj);
+    Ok(raw)
+}
+pub unsafe fn release_data(p: Raw) {
+    drop(Com(p))
+}
+pub unsafe fn read_drop(obj: Raw) -> Vec<PathBuf> {
+    if obj.is_null() {
+        return vec![];
+    }
+    let mut format = FORMATETC {
+        cfFormat: windows_sys::Win32::System::Ole::CF_HDROP,
+        dwAspect: DVASPECT_CONTENT,
+        lindex: -1,
+        tymed: TYMED_HGLOBAL as _,
+        ..Default::default()
+    };
+    let mut medium = STGMEDIUM::default();
+    if call!(obj,3,(*mut FORMATETC,*mut STGMEDIUM)->i32,&mut format,&mut medium) < 0 {
+        return vec![];
+    }
+    let files = if medium.tymed == TYMED_HGLOBAL as u32 {
+        clipboard::files(medium.u.hGlobal)
+    } else {
+        vec![]
+    };
+    windows_sys::Win32::System::Ole::ReleaseStgMedium(&mut medium);
+    files
+}
+
+// Find only an item whose volume, file ID and creation time match the one
+// recorded before deletion. Never restore by display name or by recency.
+pub unsafe fn restore(w: HWND, id: undo::Identity, dest: &Path) -> io::Result<()> {
+    let fail = |hr: i32| io::Error::other(format!("Recycle Bin: {hr:#x}"));
+    let mut root = null_mut();
+    let hr = SHGetKnownFolderIDList(&FOLDERID_RecycleBinFolder, 0, null_mut(), &mut root);
+    if hr < 0 {
+        return Err(fail(hr));
+    }
+    let root = Pidl(root);
+    let folder =
+        Com::get(|p| SHBindToObject(null_mut(), root.0, null_mut(), &FOLDER, p)).map_err(fail)?;
+    let flags = (SHCONTF_FOLDERS | SHCONTF_NONFOLDERS | SHCONTF_INCLUDEHIDDEN) as u32;
+    let iter =
+        Com::get(|out| call!(folder.0,4,(HWND,u32,*mut Raw)->i32,w,flags,out)).map_err(fail)?;
+    loop {
+        let mut child = null_mut();
+        if call!(iter.0,3,(u32,*mut *mut ITEMIDLIST,*mut u32)->i32,1,&mut child,null_mut()) != 0
+            || child.is_null()
+        {
+            break;
+        }
+        let child = Pidl(child);
+        let full = Pidl(ILCombine(root.0, child.0));
+        if full.0.is_null() {
+            continue;
+        }
+        let mut name = null_mut();
+        if SHGetNameFromIDList(full.0, SIGDN_DESKTOPABSOLUTEPARSING, &mut name) < 0
+            || name.is_null()
+        {
+            continue;
+        }
+        let mut n = 0;
+        while *name.add(n) != 0 {
+            n += 1
+        }
+        let path = PathBuf::from(OsString::from_wide(std::slice::from_raw_parts(name, n)));
+        CoTaskMemFree(name.cast());
+        if undo::identity(&path).ok() != Some(id) {
+            continue;
+        }
+        if dest.try_exists()? {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        let menu=Com::get(|out|call!(folder.0,10,(HWND,u32,*const *mut ITEMIDLIST,*const GUID,*mut u32,*mut Raw)->i32,w,1,&child.0,&CONTEXT,null_mut(),out)).map_err(fail)?;
+        let popup = Popup(CreatePopupMenu());
+        let hr = call!(menu.0,3,(HMENU,u32,u32,u32,u32)->i32,popup.0,0,FIRST,LAST,CMF_NORMAL);
+        if hr < 0 {
+            return Err(fail(hr));
+        }
+        let verb = wide("undelete");
+        let mut cmd = CMINVOKECOMMANDINFOEX {
+            cbSize: std::mem::size_of::<CMINVOKECOMMANDINFOEX>() as u32,
+            fMask: SEE_MASK_UNICODE | SEE_MASK_NOASYNC,
+            hwnd: w,
+            lpVerb: c"undelete".as_ptr().cast(),
+            lpVerbW: verb.as_ptr(),
+            nShow: SW_SHOWNORMAL,
+            ..Default::default()
+        };
+        let hr = call!(menu.0,4,(*mut CMINVOKECOMMANDINFOEX)->i32,&mut cmd);
+        if hr < 0 {
+            return Err(fail(hr));
+        }
+        if undo::identity(dest).ok() == Some(id) {
+            return Ok(());
+        }
+        break;
+    }
+    Err(io::Error::other(
+        "Cannot verify this item. Check the Recycle Bin. / Hãy kiểm tra Thùng rác.",
+    ))
+}

@@ -14,6 +14,74 @@ pub struct Entry {
     pub time: u64,
 }
 pub fn scan(dir: &Path) -> io::Result<Vec<Entry>> {
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+    use windows_sys::Win32::{Foundation::*, Storage::FileSystem::*};
+    // Ask for basic metadata in large batches. Keep std's path handling for
+    // long paths and volumes that do not support large fetches.
+    let mask = crate::wide(dir.join("*"));
+    if mask.len() < 260 {
+        let mut data = WIN32_FIND_DATAW::default();
+        let handle = unsafe {
+            FindFirstFileExW(
+                mask.as_ptr(),
+                FindExInfoBasic,
+                (&mut data as *mut WIN32_FIND_DATAW).cast(),
+                FindExSearchNameMatch,
+                std::ptr::null(),
+                FIND_FIRST_EX_LARGE_FETCH,
+            )
+        };
+        if handle != INVALID_HANDLE_VALUE {
+            struct Search(HANDLE);
+            impl Drop for Search {
+                fn drop(&mut self) {
+                    unsafe {
+                        FindClose(self.0);
+                    }
+                }
+            }
+            let _search = Search(handle);
+            let mut items = Vec::with_capacity(128);
+            loop {
+                let n = data
+                    .cFileName
+                    .iter()
+                    .position(|&u| u == 0)
+                    .unwrap_or(data.cFileName.len());
+                let raw = &data.cFileName[..n];
+                if raw != [46] && raw != [46, 46] {
+                    let file = OsString::from_wide(raw);
+                    let path = dir.join(&file);
+                    let name = file
+                        .into_string()
+                        .unwrap_or_else(|s| s.to_string_lossy().into_owned());
+                    let directory = data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0;
+                    let time = data.ftLastWriteTime;
+                    items.push(Entry {
+                        key: name.to_lowercase(),
+                        name,
+                        path,
+                        dir: directory,
+                        hidden: data.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN != 0,
+                        size: if directory {
+                            0
+                        } else {
+                            (data.nFileSizeHigh as u64) << 32 | data.nFileSizeLow as u64
+                        },
+                        time: (time.dwHighDateTime as u64) << 32 | time.dwLowDateTime as u64,
+                    });
+                }
+                if unsafe { FindNextFileW(handle, &mut data) } == 0 {
+                    let e = io::Error::last_os_error();
+                    return if e.raw_os_error() == Some(ERROR_NO_MORE_FILES as i32) {
+                        Ok(items)
+                    } else {
+                        Err(e)
+                    };
+                }
+            }
+        }
+    }
     fs::read_dir(dir)?
         .map(|r| {
             let f = r?;
@@ -94,7 +162,7 @@ impl Tab {
         items
             .iter()
             .enumerate()
-            .filter(|(_, x)| (hidden || !x.hidden) && x.key.contains(&q))
+            .filter(|(_, x)| (hidden || !x.hidden) && (q.is_empty() || x.key.contains(&q)))
             .map(|(i, _)| i)
             .collect()
     }
@@ -140,7 +208,16 @@ pub fn target(dir: &Path, name: &str) -> io::Result<PathBuf> {
         Ok(_) => Err(io::ErrorKind::AlreadyExists.into()),
     }
 }
+#[cfg(test)]
 pub fn transfer(src: &Path, parent: &Path, cut: bool) -> io::Result<()> {
+    transfer_record(src, parent, cut, &mut vec![])
+}
+pub fn transfer_record(
+    src: &Path,
+    parent: &Path,
+    cut: bool,
+    written: &mut Vec<PathBuf>,
+) -> io::Result<()> {
     let meta = fs::symlink_metadata(src)?;
     if meta.file_attributes() & 1024 != 0 {
         return Err(bad("Links are unsupported / Không hỗ trợ liên kết"));
@@ -163,7 +240,7 @@ pub fn transfer(src: &Path, parent: &Path, cut: bool) -> io::Result<()> {
     if meta.is_dir() {
         fs::create_dir(&dst)?;
         for child in fs::read_dir(src)? {
-            transfer(&child?.path(), &dst, false)?
+            transfer_record(&child?.path(), &dst, false, written)?
         }
     } else {
         use windows_sys::Win32::Storage::FileSystem::CopyFileW;
@@ -171,6 +248,7 @@ pub fn transfer(src: &Path, parent: &Path, cut: bool) -> io::Result<()> {
             return Err(io::Error::last_os_error());
         }
     }
+    written.push(dst);
     Ok(())
 }
 pub fn rename(a: &Path, b: &Path) -> io::Result<()> {
@@ -226,4 +304,24 @@ mod tests {
         rename(&b.join("ví dụ.txt"), &b.join("new.txt"))?;
         fs::remove_dir_all(d)
     }
+}
+#[test]
+fn scan_metadata_and_unicode() -> io::Result<()> {
+    let root = std::env::temp_dir().join(format!("tf-scan-{}", std::process::id()));
+    fs::create_dir(&root)?;
+    assert!(scan(&root)?.is_empty());
+    let dir = root.join("Thư mục");
+    fs::create_dir(&dir)?;
+    let file = root.join("Điện ảnh 🎥.txt");
+    fs::write(&file, b"TurboFiles")?;
+    let entries = scan(&root)?;
+    assert_eq!(entries.len(), 2);
+    let item = entries.iter().find(|e| e.path == file).unwrap();
+    assert_eq!(item.size, 10);
+    assert_eq!(item.time, fs::metadata(&file)?.last_write_time());
+    assert_eq!(item.key, "điện ảnh 🎥.txt");
+    assert!(entries.iter().any(|e| e.dir && e.path == dir));
+    fs::remove_file(file)?;
+    fs::remove_dir(dir)?;
+    fs::remove_dir(root)
 }

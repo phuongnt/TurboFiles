@@ -148,6 +148,7 @@ pub fn shell_list(paths: &[PathBuf]) -> Vec<u16> {
     buf
 }
 
+#[cfg(test)]
 pub fn batch(paths: Vec<PathBuf>, dir: &Path, cut: bool) -> Vec<(PathBuf, io::Error)> {
     paths
         .into_iter()
