@@ -1,0 +1,1287 @@
+#![windows_subsystem = "windows"]
+mod model;
+mod quick;
+mod selection;
+mod shell;
+mod typeahead;
+mod ui;
+use model::*;
+use std::{
+    ffi::OsStr,
+    fs, io,
+    os::windows::ffi::OsStrExt,
+    path::{Path, PathBuf},
+    ptr::{null, null_mut},
+    sync::mpsc,
+    thread,
+    time::Instant,
+};
+use windows_sys::Win32::{
+    Foundation::*,
+    Graphics::{Dwm::*, Gdi::*},
+    Storage::FileSystem::*,
+    System::{Com::*, LibraryLoader::*, Time::*},
+    UI::{Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
+};
+fn wide(s: impl AsRef<OsStr>) -> Vec<u16> {
+    s.as_ref().encode_wide().chain(Some(0)).collect()
+}
+fn text(w: HWND) -> String {
+    unsafe {
+        let mut s = vec![0; GetWindowTextLengthW(w) as usize + 1];
+        let len = GetWindowTextW(w, s.as_mut_ptr(), s.len() as i32);
+        String::from_utf16_lossy(&s[..len as usize])
+    }
+}
+fn set(w: HWND, s: impl AsRef<OsStr>) {
+    unsafe {
+        SetWindowTextW(w, wide(s).as_ptr());
+    }
+}
+fn home() -> PathBuf {
+    std::env::var_os("USERPROFILE").unwrap().into()
+}
+fn prefs() -> PathBuf {
+    PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap()).join("TurboFiles/preferences.txt")
+}
+fn paths() -> Vec<(PathBuf, &'static str, &'static str, u32)> {
+    let mut v = vec![(home(), "Home", "Trang chủ", 0xe80f)];
+    for (id, en, vi, icon) in [
+        (&FOLDERID_Desktop, "Desktop", "Màn hình nền", 0xe7f4),
+        (&FOLDERID_Downloads, "Downloads", "Tải xuống", 0xe896),
+        (&FOLDERID_Documents, "Documents", "Tài liệu", 0xe8a5),
+        (&FOLDERID_Pictures, "Pictures", "Hình ảnh", 0xeb9f),
+        (&FOLDERID_Music, "Music", "Âm nhạc", 0xe8d6),
+        (&FOLDERID_Videos, "Videos", "Video", 0xe714),
+    ] {
+        unsafe {
+            let mut p = null_mut();
+            if SHGetKnownFolderPath(id, 0, null_mut(), &mut p) == 0 {
+                let mut n = 0;
+                while *p.add(n) != 0 {
+                    n += 1
+                }
+                let dir = String::from_utf16_lossy(std::slice::from_raw_parts(p, n));
+                CoTaskMemFree(p.cast());
+                v.push((dir.into(), en, vi, icon));
+            }
+        }
+    }
+    let drives = unsafe { GetLogicalDrives() };
+    for i in 0..26 {
+        if drives & (1 << i) != 0 {
+            v.push((
+                format!("{}:\\", (65 + i) as u8 as char).into(),
+                "Drive",
+                "Ổ đĩa",
+                0xeda2,
+            ))
+        }
+    }
+    v
+}
+const WAKE: u32 = WM_APP + 1;
+const EDIT: u32 = WM_APP + 2;
+const RESIZE: u32 = WM_APP + 3;
+
+static NIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+unsafe extern "system" fn proc(w: HWND, msg: u32, a: WPARAM, b: LPARAM) -> LRESULT {
+    match msg {
+        WM_GETMINMAXINFO => {
+            (*(b as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: 940, y: 540 };
+            0
+        }
+        WM_CLOSE => {
+            PostMessageW(w, WM_CLOSE, 0, 0);
+            0
+        }
+        WM_SIZE => {
+            PostMessageW(w, RESIZE, 0, 0);
+            0
+        }
+        WM_COMMAND if a >> 16 == EN_CHANGE as usize => {
+            PostMessageW(w, EDIT, a & 65535, 0);
+            0
+        }
+        WM_CTLCOLOREDIT => {
+            let dc = a as HDC;
+            let dark = NIGHT.load(std::sync::atomic::Ordering::Relaxed);
+            let bg = if dark { 0x271e1a } else { 0xffffff };
+            SetTextColor(dc, if dark { 0xf8efea } else { 0x3d281a });
+            SetBkColor(dc, bg);
+            SetDCBrushColor(dc, bg);
+            GetStockObject(DC_BRUSH) as isize
+        }
+        WM_ERASEBKGND => 1,
+        WM_DESTROY => {
+            PostQuitMessage(0);
+            0
+        }
+        _ => DefWindowProcW(w, msg, a, b),
+    }
+}
+#[derive(Clone, Copy, PartialEq)]
+enum Act {
+    None,
+    Side(usize),
+    PinHere,
+    Pinned(usize),
+    Unpin(usize),
+    Tab(usize),
+    Close(usize),
+    Plus,
+    All,
+    Theme,
+    Lang,
+    Back,
+    Forward,
+    Up,
+    Refresh,
+    Path,
+    Search,
+    New,
+    Cut,
+    Copy,
+    Paste,
+    Rename,
+    Trash,
+    Hidden,
+    Sort(usize),
+    Row(usize),
+    ToggleAll,
+    Ok,
+    Cancel,
+    Scroll,
+}
+enum Event {
+    Shell(u64, shell::Request, i32),
+    Scan(u64, io::Result<Vec<Entry>>),
+    Done(Vec<(PathBuf, io::Error)>),
+}
+struct App {
+    w: HWND,
+    edits: [HWND; 3],
+    fonts: [HFONT; 6],
+    width: i32,
+    height: i32,
+    tabs: Vec<Tab>,
+    active: usize,
+    side: Vec<(PathBuf, &'static str, &'static str, u32)>,
+    offset: usize,
+    pins: Vec<PathBuf>,
+    data: Vec<Entry>,
+    rows: Vec<usize>,
+    hits: Vec<(RECT, Act)>,
+    hover: Act,
+    tip: bool,
+    dark: bool,
+    vi: bool,
+    hidden: bool,
+    clip: Option<(Vec<PathBuf>, bool)>,
+    sweep: Option<selection::Sweep>,
+    typeahead: typeahead::TypeAhead,
+    dialog: Option<Option<PathBuf>>,
+    notice: Option<ui::Notice>,
+    tx: mpsc::Sender<Event>,
+    rx: mpsc::Receiver<Event>,
+    generation: u64,
+    loading: bool,
+    busy: bool,
+    drag: bool,
+    err: String,
+}
+impl App {
+    fn t(&self) -> &Tab {
+        &self.tabs[self.active]
+    }
+    fn tm(&mut self) -> &mut Tab {
+        &mut self.tabs[self.active]
+    }
+    fn l<'a>(&self, en: &'a str, vi: &'a str) -> &'a str {
+        if self.vi {
+            vi
+        } else {
+            en
+        }
+    }
+    fn title(&self, p: &Path) -> String {
+        if let Some((_, a, b, _)) = self.side.iter().find(|x| x.0 == p) {
+            if *a != "Drive" {
+                return self.l(a, b).into();
+            }
+        }
+        p.file_name()
+            .unwrap_or(p.as_os_str())
+            .to_string_lossy()
+            .into_owned()
+    }
+    fn repaint(&self) {
+        unsafe {
+            InvalidateRect(self.w, null(), 0);
+        }
+    }
+    fn error(&mut self, msg: &str) {
+        self.prompt(ui::Notice::error(msg));
+    }
+    fn theme(&self) {
+        NIGHT.store(self.dark, std::sync::atomic::Ordering::Relaxed);
+        unsafe {
+            DwmSetWindowAttribute(self.w, 20, &(self.dark as i32) as *const _ as _, 4);
+            for e in self.edits {
+                InvalidateRect(e, null(), 1);
+            }
+        }
+    }
+    fn sync(&self) {
+        set(self.edits[0], self.t().dir());
+        set(self.edits[1], &self.t().query);
+        set(
+            self.w,
+            format!("{}  —  TurboFiles", self.title(self.t().dir())),
+        );
+        unsafe {
+            SendMessageW(
+                self.edits[1],
+                0x1501,
+                0,
+                wide(self.l("Filter by name", "Lọc theo tên")).as_ptr() as isize,
+            );
+        }
+    }
+    fn start(&mut self) {
+        self.typeahead.clear();
+        self.sync();
+        self.stop_sweep();
+        self.hits.clear();
+        self.drag = false;
+        self.generation += 1;
+        self.loading = true;
+        self.data.clear();
+        self.rows.clear();
+        self.err.clear();
+        let (dir, id, tx, hw) = (
+            self.t().dir().to_owned(),
+            self.generation,
+            self.tx.clone(),
+            self.w as usize,
+        );
+        thread::spawn(move || {
+            let result = scan(&dir);
+            let _ = tx.send(Event::Scan(id, result));
+            unsafe {
+                PostMessageW(hw as HWND, WAKE, 0, 0);
+            }
+        });
+        self.repaint();
+    }
+    fn filter(&mut self) {
+        self.typeahead.clear();
+        self.rows = self.t().filter(&self.data, self.hidden);
+        self.stop_sweep();
+        let t = &mut self.tabs[self.active];
+        if !self.loading {
+            t.selected = self
+                .rows
+                .iter()
+                .map(|&i| &self.data[i].path)
+                .filter(|p| t.selected.contains(*p))
+                .cloned()
+                .collect();
+            t.anchor = self
+                .rows
+                .iter()
+                .position(|&i| t.selected.contains(&self.data[i].path));
+            t.lead = t.anchor;
+        }
+        self.scroll(0);
+        self.repaint()
+    }
+    fn complete(&mut self) {
+        while let Ok(e) = self.rx.try_recv() {
+            match e {
+                Event::Scan(id, r) if id == self.generation => {
+                    self.loading = false;
+                    match r {
+                        Ok(mut v) => {
+                            self.t().sort(&mut v);
+                            self.data = v;
+                            self.filter()
+                        }
+                        Err(e) => {
+                            self.err = e.to_string();
+                            self.tm().clear_selection();
+                            self.repaint()
+                        }
+                    }
+                }
+                Event::Shell(id, req, code) => self.shell_result(id, req, code),
+                Event::Done(r) => {
+                    self.busy = false;
+                    let total = self.clip.as_ref().map_or(0, |x| x.0.len());
+                    if self.clip.as_ref().is_some_and(|c| c.1) {
+                        self.clip = if r.is_empty() {
+                            None
+                        } else {
+                            Some((r.iter().map(|x| x.0.clone()).collect(), true))
+                        };
+                    }
+                    if !r.is_empty() {
+                        let details = r
+                            .iter()
+                            .take(5)
+                            .map(|(p, e)| format!("{} — {}", p.display(), e))
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        self.error(&format!(
+                            "{}/{} {}\n\n{}",
+                            r.len(),
+                            total,
+                            self.l("items failed", "mục không thành công"),
+                            details
+                        ));
+                    }
+                    self.start()
+                }
+                _ => (),
+            }
+        }
+    }
+    fn open(&mut self, p: PathBuf, tab: bool) {
+        if tab {
+            self.tabs.push(Tab::new(p));
+            self.active = self.tabs.len() - 1;
+        } else {
+            self.tm().go(p)
+        }
+        self.start()
+    }
+    fn choose(&mut self, n: usize) {
+        if n < self.tabs.len() {
+            self.active = n;
+            self.start()
+        }
+    }
+    fn close(&mut self, n: usize) {
+        if n >= self.tabs.len() {
+            return;
+        }
+        if self.tabs.len() == 1 {
+            self.quit();
+            return;
+        }
+        self.tabs.remove(n);
+        if n < self.active {
+            self.active -= 1
+        } else if n == self.active {
+            self.choose(n.min(self.tabs.len() - 1))
+        }
+    }
+    fn quit(&mut self) {
+        if self.busy {
+            self.error(self.l(
+                "Wait for the transfer to finish.",
+                "Hãy chờ sao chép hoàn tất.",
+            ))
+        } else {
+            unsafe {
+                DestroyWindow(self.w);
+            }
+        }
+    }
+    fn scroll(&mut self, delta: i32) {
+        let max = self.rows.len().saturating_sub(self.capacity());
+        self.tm().top = self.t().top.saturating_add_signed(delta as isize).min(max);
+    }
+    fn selected(&self) -> Option<PathBuf> {
+        if self.loading || self.t().selected.len() != 1 {
+            None
+        } else {
+            self.t().selected.iter().next().cloned()
+        }
+    }
+    fn launch(&mut self, new: bool) {
+        if let Some(p) = self.selected() {
+            if p.is_dir() {
+                self.open(p, new)
+            } else if !new {
+                unsafe {
+                    if ShellExecuteW(
+                        self.w,
+                        wide("open").as_ptr(),
+                        wide(&p).as_ptr(),
+                        null(),
+                        null(),
+                        SW_SHOWNORMAL,
+                    ) as usize
+                        <= 32
+                    {
+                        self.error(self.l("Cannot open file", "Không mở được tệp"))
+                    }
+                }
+            }
+        }
+    }
+    fn menu(&mut self, tabs: bool) {
+        unsafe {
+            let menu = CreatePopupMenu();
+            let mut pt = POINT::default();
+            GetCursorPos(&mut pt);
+            if tabs {
+                for (i, t) in self.tabs.iter().enumerate() {
+                    AppendMenuW(
+                        menu,
+                        if i == self.active { MF_CHECKED } else { 0 },
+                        i + 1,
+                        wide(t.dir().to_string_lossy().replace('&', "&&")).as_ptr(),
+                    );
+                }
+            } else {
+                for (i, (en, vi)) in [
+                    ("Open in new tab", "Mở trong thẻ mới"),
+                    ("Cut", "Cắt"),
+                    ("Copy", "Sao chép"),
+                    ("Rename", "Đổi tên"),
+                    ("Delete", "Xóa"),
+                ]
+                .iter()
+                .enumerate()
+                {
+                    if i == 3 && self.selected().is_none() {
+                        continue;
+                    }
+                    if i != 0 || self.selected().is_some_and(|p| p.is_dir()) {
+                        AppendMenuW(menu, 0, i + 1, wide(self.l(en, vi)).as_ptr());
+                    }
+                }
+            }
+            let id = TrackPopupMenu(
+                menu,
+                TPM_RETURNCMD | TPM_RIGHTBUTTON,
+                pt.x,
+                pt.y,
+                0,
+                self.w,
+                null(),
+            );
+            DestroyMenu(menu);
+            if id > 0 {
+                if tabs {
+                    self.choose(id as usize - 1)
+                } else if id == 1 {
+                    self.launch(true)
+                } else {
+                    self.action([Act::Cut, Act::Copy, Act::Rename, Act::Trash][id as usize - 2])
+                }
+            }
+        }
+    }
+    fn name(&mut self, old: Option<PathBuf>) {
+        set(
+            self.edits[2],
+            old.as_ref()
+                .and_then(|p| p.file_name())
+                .unwrap_or(OsStr::new(self.l("New folder", "Thư mục mới"))),
+        );
+        self.dialog = Some(old);
+        self.layout();
+        unsafe {
+            SetFocus(self.edits[2]);
+            SendMessageW(self.edits[2], 0xb1, 0, -1);
+        }
+    }
+    fn finish(&mut self, ok: bool) {
+        if ok {
+            let result =
+                target(self.t().dir(), &text(self.edits[2])).and_then(|dst| match &self.dialog {
+                    Some(Some(src)) => rename(src, &dst),
+                    _ => fs::create_dir(dst),
+                });
+            if let Err(e) = result {
+                self.error(&e.to_string());
+                return;
+            }
+            self.start()
+        }
+        self.dialog = None;
+        self.layout();
+        unsafe {
+            SetFocus(self.w);
+        }
+    }
+    fn trash(&mut self, paths: Vec<PathBuf>) {
+        if paths.is_empty() {
+            return;
+        }
+        if !self.prompt(ui::Notice::trash(&paths)) {
+            return;
+        }
+        unsafe {
+            let src = selection::shell_list(&paths);
+            let mut op = SHFILEOPSTRUCTW {
+                hwnd: self.w,
+                wFunc: FO_DELETE,
+                pFrom: src.as_ptr(),
+                fFlags: FOF_ALLOWUNDO as _,
+                ..Default::default()
+            };
+            let result = SHFileOperationW(&mut op);
+            if result != 0 {
+                self.error(&format!("Shell error {result}"))
+            }
+            self.start()
+        }
+    }
+    fn action(&mut self, a: Act) {
+        self.typeahead.clear();
+        self.tip = false;
+        unsafe {
+            KillTimer(self.w, 55);
+        }
+        use Act::*;
+        if self.dialog.is_some() {
+            match a {
+                Ok => self.finish(true),
+                Cancel => self.finish(false),
+                _ => (),
+            }
+            self.repaint();
+            return;
+        }
+        unsafe {
+            SetFocus(self.w);
+        }
+        match a {
+            PinHere => self.set_pin(self.t().dir().to_owned(), !self.pinned(self.t().dir())),
+            Pinned(i) => {
+                if let Some(dir) = self.pins.get(i) {
+                    self.open(dir.clone(), false)
+                }
+            }
+            Unpin(i) => {
+                if let Some(dir) = self.pins.get(i) {
+                    self.set_pin(dir.clone(), false)
+                }
+            }
+            Side(i) => self.open(self.side[i].0.clone(), false),
+            Tab(i) => self.choose(i),
+            Close(i) => self.close(i),
+            Plus => self.open(home(), true),
+            All => self.menu(true),
+            Theme | Lang => {
+                if a == Theme {
+                    self.dark = !self.dark;
+                    self.theme()
+                } else {
+                    self.vi = !self.vi
+                }
+                let p = prefs();
+                if let Err(e) = fs::create_dir_all(p.parent().unwrap()).and_then(|_| {
+                    fs::write(
+                        p,
+                        format!(
+                            "{}\n{}\n",
+                            if self.dark { "dark" } else { "light" },
+                            if self.vi { "vi" } else { "en" }
+                        ),
+                    )
+                }) {
+                    self.error(&e.to_string())
+                }
+                self.sync()
+            }
+            Back | Forward => {
+                let n = self
+                    .t()
+                    .pos
+                    .wrapping_add(if a == Back { usize::MAX } else { 1 });
+                if n < self.t().history.len() {
+                    self.tm().pos = n;
+                    self.tm().reset();
+                    self.start()
+                }
+            }
+            Up => {
+                if let Some(p) = self.t().dir().parent() {
+                    self.open(p.into(), false)
+                }
+            }
+            Refresh => self.start(),
+            Path | Search => unsafe {
+                let e = self.edits[(a == Search) as usize];
+                SetFocus(e);
+                SendMessageW(e, 0xb1, 0, -1);
+            },
+            New => self.name(Option::None),
+            Rename => {
+                if let Some(p) = self.selected() {
+                    self.name(Some(p))
+                }
+            }
+            Copy | Cut if !self.busy => {
+                let paths = self.chosen();
+                if !paths.is_empty() {
+                    self.clip = Some((paths, a == Cut))
+                }
+            }
+            Paste if !self.busy => {
+                if let Some((src, cut)) = self.clip.clone() {
+                    let (dir, tx, hw) =
+                        (self.t().dir().to_owned(), self.tx.clone(), self.w as usize);
+                    self.busy = true;
+                    thread::spawn(move || {
+                        let _ = tx.send(Event::Done(selection::batch(src, &dir, cut)));
+                        unsafe {
+                            PostMessageW(hw as HWND, WAKE, 0, 0);
+                        }
+                    });
+                }
+            }
+            Trash if !self.busy => self.trash(self.chosen()),
+            Hidden => {
+                self.hidden = !self.hidden;
+                self.filter()
+            }
+            Sort(c) => {
+                let t = &mut self.tabs[self.active];
+                t.rev = t.col == c && !t.rev;
+                t.col = c;
+                t.top = 0;
+                t.sort(&mut self.data);
+                self.filter()
+            }
+            ToggleAll => {
+                if !self.loading && self.t().selected.len() == self.rows.len() {
+                    self.tm().clear_selection()
+                } else {
+                    self.select_all()
+                }
+            }
+            Row(i) => self.pick(i, false, false, false),
+            None => self.tm().clear_selection(),
+            _ => (),
+        }
+        self.repaint()
+    }
+
+    fn key(&mut self, k: usize) -> bool {
+        let ctrl = unsafe { GetKeyState(VK_CONTROL as i32) < 0 };
+        let shift = unsafe { GetKeyState(VK_SHIFT as i32) < 0 };
+        self.shortcut(k, ctrl, shift)
+    }
+    fn shortcut(&mut self, k: usize, ctrl: bool, shift: bool) -> bool {
+        let focus = unsafe { GetFocus() };
+        if ctrl || matches!(k, 33..=40) {
+            self.typeahead.clear()
+        }
+        if k == 65 && ctrl {
+            if self.edits.contains(&focus) {
+                unsafe {
+                    SendMessageW(focus, 0xb1, 0, -1);
+                }
+            } else if self.dialog.is_none() {
+                self.select_all()
+            }
+            return true;
+        }
+        if self.dialog.is_some() {
+            match k {
+                13 => self.action(Act::Ok),
+                27 => self.action(Act::Cancel),
+                _ => return false,
+            }
+            return true;
+        }
+        let a = match k {
+            84 if ctrl => Act::Plus,
+            87 if ctrl => Act::Close(self.active),
+            9 if ctrl => Act::Tab(
+                (self.active + if shift { self.tabs.len() - 1 } else { 1 }) % self.tabs.len(),
+            ),
+            76 if ctrl => Act::Path,
+            70 if ctrl => Act::Search,
+            116 => Act::Refresh,
+            13 if focus == self.edits[0] => {
+                let s = text(focus);
+                let mut name = s.trim().trim_matches('"').to_owned();
+                for (k, v) in std::env::vars() {
+                    let token = format!("%{k}%");
+                    if name.eq_ignore_ascii_case(&token) {
+                        name = v;
+                        break;
+                    }
+                    name = name.replace(&token, &v)
+                }
+                let p = self.t().dir().join(name);
+                match std::path::absolute(&p) {
+                    Ok(path) if path.is_dir() => self.open(path, false),
+                    _ => self.error(self.l("Folder not found", "Không tìm thấy thư mục")),
+                }
+                unsafe {
+                    SetFocus(self.w);
+                }
+                return true;
+            }
+            27 if focus != self.w => {
+                self.sync();
+                unsafe {
+                    SetFocus(self.w);
+                }
+                return true;
+            }
+            _ if focus != self.w => return false,
+            13 => {
+                self.launch(ctrl);
+                return true;
+            }
+            27 => Act::None,
+            8 => Act::Up,
+            113 => Act::Rename,
+            46 => Act::Trash,
+            67 if ctrl => Act::Copy,
+            88 if ctrl => Act::Cut,
+            86 if ctrl => Act::Paste,
+            78 if ctrl && shift => Act::New,
+            38 | 40 | 36 | 35 | 33 | 34 if !self.rows.is_empty() => {
+                let i = self.t().lead;
+                let cap = self.capacity();
+                let last = self.rows.len() - 1;
+                let n = match k {
+                    36 => 0,
+                    35 => last,
+                    38 => i.unwrap_or(0).saturating_sub(1),
+                    33 => i.unwrap_or(0).saturating_sub(cap),
+                    34 => i.unwrap_or(0) + cap,
+                    _ => i.map_or(0, |x| x + 1),
+                }
+                .min(last);
+                self.reveal(n);
+                self.pick(n, ctrl && shift, shift, false);
+                return true;
+            }
+            _ => return false,
+        };
+        self.action(a);
+        true
+    }
+    fn mouse(&mut self, msg: u32, x: i32, y: i32) {
+        if msg != WM_MOUSEMOVE {
+            self.typeahead.clear()
+        }
+        let a = self
+            .hits
+            .iter()
+            .rev()
+            .find(|(r, _)| x >= r.left && x < r.right && y >= r.top && y < r.bottom)
+            .map_or(Act::None, |h| h.1);
+        if msg == WM_MOUSEMOVE && self.sweep.is_some() {
+            self.sweep_to(Some(y));
+            return;
+        }
+        if msg == WM_LBUTTONUP {
+            self.stop_sweep();
+            self.drag = false;
+            unsafe {
+                ReleaseCapture();
+            }
+            return;
+        }
+        if self.drag || a == Act::Scroll && msg == WM_LBUTTONDOWN {
+            self.drag = true;
+            unsafe {
+                SetCapture(self.w);
+            }
+            let max = self.rows.len().saturating_sub(self.capacity());
+            let h = (self.height - 302).max(1);
+            let thumb = (h as usize * self.capacity() / self.rows.len().max(1)).max(26) as i32;
+            self.tm().top = ((y - 260 - thumb / 2).max(0) as usize * max
+                / (h - thumb).max(1) as usize)
+                .min(max);
+            self.repaint();
+            return;
+        }
+        match msg {
+            WM_MOUSEMOVE => {
+                if self.hover != a {
+                    self.hover = a;
+                    self.tip = false;
+                    unsafe {
+                        KillTimer(self.w, 55);
+                        if a != Act::None {
+                            SetTimer(self.w, 55, 600, None);
+                        }
+                    }
+                    self.repaint()
+                }
+            }
+            WM_LBUTTONDOWN if matches!(a, Act::Row(_)) => {
+                if let Act::Row(n) = a {
+                    unsafe {
+                        SetFocus(self.w);
+                        self.pick(
+                            n,
+                            x < 270 || GetKeyState(VK_CONTROL as i32) < 0,
+                            GetKeyState(VK_SHIFT as i32) < 0,
+                            true,
+                        );
+                    }
+                }
+            }
+            WM_LBUTTONDOWN => self.action(a),
+            WM_LBUTTONDBLCLK if x < 270 && matches!(a, Act::Row(_)) => {
+                if let Act::Row(n) = a {
+                    self.pick(n, true, false, false)
+                }
+            }
+            WM_LBUTTONDBLCLK if matches!(a, Act::Row(_)) => {
+                self.action(a);
+                self.launch(false)
+            }
+            WM_RBUTTONUP if matches!(a, Act::Pinned(_) | Act::Side(_) | Act::Unpin(_)) => {
+                let dir = match a {
+                    Act::Side(i) => self.side.get(i).map(|x| &x.0),
+                    Act::Pinned(i) | Act::Unpin(i) => self.pins.get(i),
+                    _ => None,
+                };
+                if let Some(dir) = dir {
+                    self.pin_menu(dir.clone());
+                }
+            }
+            WM_RBUTTONUP if matches!(a, Act::Row(_)) => {
+                if let Act::Row(n) = a {
+                    if !self
+                        .rows
+                        .get(n)
+                        .is_some_and(|&j| self.t().selected.contains(&self.data[j].path))
+                    {
+                        self.action(a)
+                    }
+                    unsafe {
+                        SetFocus(self.w);
+                    }
+                }
+                self.shell_menu(false)
+            }
+            WM_RBUTTONUP
+                if a == Act::None
+                    && x >= 238
+                    && x < self.width - 24
+                    && y >= 260
+                    && y < self.height - 41 =>
+            {
+                self.shell_menu(true)
+            }
+            WM_MBUTTONUP => match a {
+                Act::Tab(i) | Act::Close(i) => self.action(Act::Close(i)),
+                Act::Pinned(i) => {
+                    if let Some(dir) = self.pins.get(i) {
+                        self.open(dir.clone(), true)
+                    }
+                }
+                Act::Side(i) => self.open(self.side[i].0.clone(), true),
+                Act::Row(_) => {
+                    self.action(a);
+                    self.launch(true)
+                }
+                _ => (),
+            },
+            _ => (),
+        }
+    }
+    unsafe fn run(&mut self) {
+        self.layout();
+        self.theme();
+        self.start();
+        ShowWindow(
+            self.w,
+            if cfg!(test) {
+                SW_SHOWNOACTIVATE
+            } else {
+                SW_SHOW
+            },
+        );
+        self.repaint();
+        #[cfg(test)]
+        let mut stage = 0;
+        #[cfg(test)]
+        SetTimer(self.w, 42, 50, None);
+        let mut m = MSG::default();
+        while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
+            if m.message == WM_KEYDOWN && self.key(m.wParam) {
+                continue;
+            }
+            if m.message == WM_MOUSEWHEEL && self.dialog.is_none() {
+                let delta = -((m.wParam >> 16) as i16 as i32).signum() * 3;
+                let mut p = m.pt;
+                ScreenToClient(self.w, &mut p);
+                if p.x < 214 {
+                    self.offset = self
+                        .offset
+                        .saturating_add_signed(delta as isize)
+                        .min(self.sidebar_limit());
+                } else {
+                    self.scroll(delta)
+                }
+                self.repaint();
+                continue;
+            }
+            if m.hwnd == self.w {
+                match m.message {
+                    WM_CHAR => {
+                        if GetFocus() == self.w
+                            && GetKeyState(VK_CONTROL as i32) >= 0
+                            && GetKeyState(VK_MENU as i32) >= 0
+                        {
+                            if let Some(ch) = char::from_u32(m.wParam as u32) {
+                                self.jump(ch);
+                            }
+                        }
+                        continue;
+                    }
+                    #[cfg(test)]
+                    WM_TIMER if m.wParam == 42 => {
+                        if self.loading {
+                            continue;
+                        }
+                        assert!(self.err.is_empty(), "{}", self.err);
+                        match stage {
+                            0 => {
+                                assert!(self.rows.len() >= 4);
+                                let last = self.rows.len() - 1;
+                                let ch = self.data[self.rows[last]].name.chars().next().unwrap();
+                                self.jump(ch);
+                                assert!(self.selected().is_some());
+                                self.reveal(last);
+                                assert!(
+                                    self.t().top <= last && last < self.t().top + self.capacity()
+                                );
+                                self.reveal(0);
+                                self.action(Act::None);
+                                self.mouse(WM_LBUTTONDOWN, 330, 272);
+                                self.mouse(WM_MOUSEMOVE, 330, 380);
+                                assert_eq!(self.chosen().len(), 4);
+                                self.mouse(WM_MOUSEMOVE, 330, 312);
+                                self.mouse(WM_LBUTTONUP, 330, 312);
+                                assert_eq!(self.chosen().len(), 2);
+                                self.mouse(WM_LBUTTONDOWN, 250, 272);
+                                self.mouse(WM_LBUTTONUP, 250, 272);
+                                assert_eq!(self.chosen().len(), 1);
+                                self.pick(0, false, false, false);
+                                self.pick(3, true, false, false);
+                                assert_eq!(self.chosen().len(), 2);
+                                self.pick(1, false, true, false);
+                                assert_eq!(self.chosen().len(), 3);
+                                self.action(Act::Copy);
+                                assert_eq!(self.clip.as_ref().unwrap().0.len(), 3);
+                                let snapshot = self.chosen();
+                                PostMessageW(self.w, WM_KEYDOWN, 13, 0);
+                                assert!(!self.prompt(ui::Notice::trash(&snapshot)));
+                                PostMessageW(self.w, WM_KEYDOWN, 27, 0);
+                                assert!(!self.prompt(ui::Notice::trash(&snapshot[..1])));
+                                PostMessageW(self.w, WM_KEYDOWN, 9, 0);
+                                PostMessageW(self.w, WM_KEYDOWN, 13, 0);
+                                assert!(self.prompt(ui::Notice::tabs(20)));
+                                // Click both buttons on a test-only prompt. No Shell operation is called.
+                                for (dx, expected) in [(-41, false), (120, true)] {
+                                    let x = self.width / 2 + dx;
+                                    let y = self.height / 2 + 128 - 44;
+                                    let point = ((y << 16) | x) as isize;
+                                    PostMessageW(self.w, WM_PAINT, 0, 0);
+                                    PostMessageW(self.w, WM_LBUTTONDOWN, 1, point);
+                                    PostMessageW(self.w, WM_LBUTTONUP, 0, point);
+                                    PostMessageW(self.w, WM_KEYDOWN, 27, 0);
+                                    assert_eq!(
+                                        self.prompt(ui::Notice::trash(&snapshot[..1])),
+                                        expected
+                                    );
+                                    let mut esc = MSG::default();
+                                    PeekMessageW(
+                                        &mut esc, self.w, WM_KEYDOWN, WM_KEYDOWN, PM_REMOVE,
+                                    );
+                                }
+                                assert_eq!(snapshot, self.chosen());
+                                assert!(self.shortcut(65, true, false));
+                                assert_eq!(self.chosen().len(), self.rows.len());
+                                self.action(Act::ToggleAll);
+                                assert!(self.chosen().is_empty());
+                                self.pick(0, false, false, false);
+                                self.pick(2, true, false, false);
+                                assert!(self.hits.iter().any(|h| h.1 == Act::Plus));
+                                let r = self.hits.iter().find(|h| h.1 == Act::Plus).unwrap().0;
+                                self.mouse(WM_LBUTTONDOWN, r.left + 3, r.top + 3);
+                            }
+                            1 => {
+                                assert_eq!(self.tabs.len(), 2);
+                                self.open(std::env::current_dir().unwrap(), false);
+                            }
+                            2 => {
+                                self.select_all();
+                                set(self.edits[1], "cargo.toml");
+                            }
+                            3 => {
+                                assert_eq!(self.rows.len(), 1);
+                                assert_eq!(self.chosen().len(), 1);
+                                self.action(Act::Row(0));
+                                self.action(Act::Copy);
+                                self.action(Act::Tab(0));
+                            }
+                            4 => {
+                                assert_eq!(self.active, 0);
+                                assert_eq!(self.chosen().len(), 2);
+                                self.action(Act::Tab(1));
+                            }
+                            5 => {
+                                assert_eq!(self.rows.len(), 1);
+                                assert_eq!(
+                                    self.selected().unwrap().file_name().unwrap(),
+                                    "Cargo.toml"
+                                );
+                                self.action(Act::Rename);
+                            }
+                            6 => {
+                                assert!(self.dialog.is_some());
+                                self.key(27);
+                                self.action(Act::Close(1));
+                            }
+                            _ => {
+                                assert_eq!(self.tabs.len(), 1);
+                                self.quit();
+                            }
+                        }
+                        stage += 1;
+                        continue;
+                    }
+                    WM_TIMER if m.wParam == 56 => {
+                        self.sweep_to(None);
+                        continue;
+                    }
+                    WM_TIMER if m.wParam == 55 => {
+                        KillTimer(self.w, 55);
+                        self.tip = !self.tip;
+                        if self.tip {
+                            SetTimer(self.w, 55, 2800, None);
+                        }
+                        self.repaint();
+                        continue;
+                    }
+                    WM_CLOSE => {
+                        self.quit();
+                        continue;
+                    }
+                    WAKE => {
+                        self.complete();
+                        continue;
+                    }
+                    EDIT => {
+                        if m.wParam == 2 {
+                            let s = text(self.edits[1]);
+                            if s != self.t().query {
+                                self.tm().query = s;
+                                self.tm().top = 0;
+                                self.filter()
+                            }
+                        }
+                        continue;
+                    }
+                    RESIZE => {
+                        self.layout();
+                        self.repaint();
+                        continue;
+                    }
+                    WM_PAINT => {
+                        let mut ps = PAINTSTRUCT::default();
+                        let dc = BeginPaint(self.w, &mut ps);
+                        self.paint(dc, false);
+                        EndPaint(self.w, &ps);
+                        continue;
+                    }
+                    WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK
+                    | WM_MBUTTONUP | WM_RBUTTONUP => {
+                        self.mouse(
+                            m.message,
+                            m.lParam as i16 as i32,
+                            (m.lParam >> 16) as i16 as i32,
+                        );
+                        continue;
+                    }
+                    _ => (),
+                }
+            }
+            TranslateMessage(&m);
+            DispatchMessageW(&m);
+        }
+    }
+}
+unsafe fn main_ui() {
+    let _ = CoInitializeEx(null_mut(), COINIT_APARTMENTTHREADED as _);
+    let instance = GetModuleHandleW(null());
+    let name = wide("TurboFilesNative");
+    let wc = WNDCLASSW {
+        style: CS_DBLCLKS | CS_HREDRAW | CS_VREDRAW,
+        hInstance: instance,
+        lpfnWndProc: Some(proc),
+        lpszClassName: name.as_ptr(),
+        hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+        hIcon: LoadIconW(instance, 1 as _),
+        ..Default::default()
+    };
+    RegisterClassW(&wc);
+    let w = CreateWindowExW(
+        0,
+        name.as_ptr(),
+        name.as_ptr(),
+        WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+        CW_USEDEFAULT,
+        CW_USEDEFAULT,
+        1180,
+        760,
+        null_mut(),
+        null_mut(),
+        instance,
+        null(),
+    );
+    assert!(!w.is_null());
+    let fonts = ui::fonts();
+    let edits = std::array::from_fn(|i| {
+        let e = CreateWindowExW(
+            0,
+            wide("EDIT").as_ptr(),
+            null(),
+            WS_CHILD | ES_AUTOHSCROLL as u32,
+            0,
+            0,
+            10,
+            20,
+            w,
+            (i + 1) as _,
+            instance,
+            null(),
+        );
+        SendMessageW(e, WM_SETFONT, fonts[0] as usize, 0);
+        e
+    });
+    let pref = fs::read_to_string(prefs()).unwrap_or_default();
+    let (tx, rx) = mpsc::channel();
+    let dir = std::env::args_os()
+        .nth(1)
+        .map(PathBuf::from)
+        .filter(|p| p.is_dir())
+        .and_then(|p| std::path::absolute(p).ok())
+        .unwrap_or_else(home);
+    let mut app = App {
+        w,
+        edits,
+        fonts,
+        width: 1160,
+        height: 660,
+        tabs: vec![Tab::new(dir)],
+        active: 0,
+        side: paths(),
+        pins: quick::load(&quick::path()).unwrap_or_default(),
+        offset: 0,
+        data: vec![],
+        rows: vec![],
+        hits: vec![],
+        hover: Act::None,
+        tip: false,
+        dark: pref.lines().any(|s| s == "dark"),
+        vi: pref.lines().any(|s| s == "vi"),
+        hidden: false,
+        clip: None,
+        sweep: None,
+        typeahead: Default::default(),
+        dialog: None,
+        notice: None,
+        tx,
+        rx,
+        generation: 0,
+        loading: false,
+        busy: false,
+        drag: false,
+        err: String::new(),
+    };
+    #[cfg(test)]
+    {
+        app.tabs[0] = Tab::new(std::env::current_dir().unwrap());
+    }
+    if std::env::args().nth(1).as_deref() == Some("--bench") {
+        app.bench()
+    } else {
+        app.run()
+    }
+    for f in fonts {
+        DeleteObject(f);
+    }
+    CoUninitialize();
+}
+fn import_settings(base: &Path) -> io::Result<()> {
+    use std::io::Write;
+    let old = base.join("RattleFiles");
+    let new = base.join("TurboFiles");
+    for name in ["preferences.txt", "quick-access.txt"] {
+        let from = old.join(name);
+        let to = new.join(name);
+        if to.exists() || !from.is_file() {
+            continue;
+        }
+        let data = fs::read(from)?;
+        fs::create_dir_all(&new)?;
+        match fs::File::create_new(to) {
+            Ok(mut f) => f.write_all(&data)?,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (),
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn imports_without_overwriting() {
+    let root = std::env::temp_dir().join(format!(
+        "turbofiles-import-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&root).unwrap();
+    let old = root.join("RattleFiles");
+    let new = root.join("TurboFiles");
+    fs::create_dir(&old).unwrap();
+    fs::write(old.join("preferences.txt"), "dark\nvi").unwrap();
+    fs::write(old.join("quick-access.txt"), r"D:\Tài liệu").unwrap();
+    import_settings(&root).unwrap();
+    assert_eq!(
+        fs::read_to_string(new.join("preferences.txt")).unwrap(),
+        "dark\nvi"
+    );
+    assert_eq!(
+        fs::read_to_string(new.join("quick-access.txt")).unwrap(),
+        r"D:\Tài liệu"
+    );
+    fs::write(new.join("preferences.txt"), "light\nen").unwrap();
+    import_settings(&root).unwrap();
+    assert_eq!(
+        fs::read_to_string(new.join("preferences.txt")).unwrap(),
+        "light\nen"
+    );
+    assert!(old.join("preferences.txt").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+fn main() {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|v| v == "--shell-host")
+    {
+        std::process::exit(shell::host())
+    }
+    if let Some(base) = std::env::var_os("LOCALAPPDATA") {
+        let _ = import_settings(Path::new(&base));
+    }
+    unsafe { main_ui() }
+}
+
+#[test]
+fn native_events() {
+    unsafe { main_ui() }
+}

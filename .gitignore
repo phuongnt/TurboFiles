@@ -1,0 +1,23 @@
+# Rust build output and local caches
+/target/
+/.cargo-home/
+*.crate
+*.exe
+*.pdb
+*.zip
+
+# Benchmark and local diagnostics
+/rust.csv
+/dark.bmp
+/light.bmp
+/shell-test.txt
+*.log
+
+# Local editor and Windows metadata
+/.idea/
+/.vs/
+/.vscode/
+Thumbs.db
+Desktop.ini
+.env
+.env.local
