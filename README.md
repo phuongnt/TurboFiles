@@ -1,60 +1,96 @@
-# TurboFiles • Rust / Windows x64
+<p align="center">
+  <img src="docs/images/banner.svg" width="100%" alt="TurboFiles — Your files. At turbo speed.">
+</p>
 
-Native Windows file manager built with Rust and Win32. Features include tabs, Quick Access, multi-selection, type-to-select, Shell extensions and English and Vietnamese interfaces. English is the default.
+<p align="center">
+  <strong>English</strong> · <a href="README.vi.md">Tiếng Việt</a>
+</p>
 
-## Sử dụng
+<p align="center">
+  <img src="docs/images/badges.svg" width="506" alt="v1.0.0 · Windows x64 · Rust · 652 KiB">
+</p>
 
-Sau khi [biên dịch](#build), chạy `target\release\TurboFiles.exe`. Bạn có thể truyền đường dẫn thư mục làm đối số đầu tiên. Nút EN/VI đổi ngôn ngữ, mặt trăng hoặc mặt trời đổi giao diện. Nhấp tiêu đề cột để sắp xếp, nhấp đúp để mở. F5 quét lại khi thư mục bị thay đổi từ bên ngoài. Bộ lọc dùng ảnh chụp gần nhất của thư mục và không quét lại ổ đĩa khi nhập.
+<p align="center">
+  <a href="https://github.com/phuongnt/TurboFiles/releases/download/v1.0.0/TurboFiles.exe"><img src="docs/images/download.svg" width="270" alt="Download TurboFiles.exe"></a>
+</p>
 
-- Ctrl+L nhập đường dẫn, Ctrl+F lọc tên, Backspace lên thư mục cha.
-- Ctrl+T mở thẻ, Ctrl+W đóng, Ctrl+Tab hoặc Ctrl+Shift+Tab chuyển thẻ. Ctrl+Enter hoặc nút chuột giữa mở thư mục trong thẻ mới.
-- Ctrl+Shift+N tạo thư mục, F2 đổi tên, Esc hủy, Delete yêu cầu Windows đưa vào Thùng rác. Đọc kỹ cảnh báo Windows ở ổ không hỗ trợ khôi phục.
-- Ctrl+C/X/V sao chép, cắt và dán bên trong ứng dụng. Các phím thao tác tệp dùng khi danh sách có tiêu điểm.
-- Ctrl+A hoặc ô ở đầu cột Tên chọn tất cả mục khớp bộ lọc, kể cả hàng ngoài màn hình. Nhấp ô đầu dòng hoặc Ctrl+nhấp để thêm hay bỏ từng mục. Shift+nhấp, Shift+phím mũi tên hoặc kéo dọc các hàng để chọn một dải. Esc bỏ chọn. Trong ô nhập, Ctrl+A chọn văn bản.
-- Chuột phải trên mục đang chọn giữ cả nhóm. Dùng Ctrl+C/X/V hoặc Delete cho nhóm tệp và thư mục. Khi trùng tên, ứng dụng bỏ qua mục đó và tiếp tục, sau đó báo lỗi. Chỉ đổi tên từng mục. Mỗi thẻ giữ lựa chọn riêng. Mục không còn khớp bộ lọc sẽ bị bỏ chọn.
-- Không ghi đè, không di chuyển khác ổ và không sao chép liên kết. Nếu thao tác lỗi giữa chừng, một số mục có thể đã được chép. Không khôi phục thẻ sau khi thoát.
-- Sắp xếp theo khóa Unicode chữ thường thay vì quy tắc vùng của .NET. Điều khiển tự vẽ bằng GDI nên có khác biệt về hiển thị, trình đọc màn hình và tỷ lệ DPI. Menu và hộp thoại hệ thống theo Windows.
+**TurboFiles** is a native Windows file manager built with Rust and Win32. Keep a source folder and a destination open in separate tabs, type a few letters to jump to a file, and use installed tools such as TortoiseGit without leaving the file list.
 
-## Gõ để chọn nhanh / Type to select
+[Release notes and SHA-256](https://github.com/phuongnt/TurboFiles/releases/tag/v1.0.0) · [Keyboard shortcuts](#keyboard-shortcuts) · [Performance](#performance) · [Build from source](#build-from-source)
 
-Khi danh sách đang có tiêu điểm, nhấn P để chọn và cuộn tới mục bắt đầu bằng P. Nhấn tiếp P để chuyển qua các mục cùng chữ cái. Gõ nhanh nhiều chữ, ví dụ Par để chọn Partner. Sau một giây ngừng gõ, ký tự tiếp theo bắt đầu lượt tìm mới. Nhấn Enter để mở. Tính năng này không thay đổi bộ lọc hoặc nội dung ô nhập.
+![TurboFiles in dark mode with two tabs, three pinned folders and two selected folders](docs/images/dark.png)
 
-With the file list focused, type the beginning of a name to select it. Repeating an initial cycles through matching names in the current sort order, including folders and files. Press Enter to open the selection.
+## Get started
 
-## Quick Access / Truy cập nhanh
+1. [Download TurboFiles.exe for Windows x64](https://github.com/phuongnt/TurboFiles/releases/download/v1.0.0/TurboFiles.exe). Sign in with a GitHub account that has access to this private repository.
+2. Run the executable directly. No installer, .NET runtime or WSL is required. Windows Explorer stays in place.
+3. Open a folder and click **+** beside **Quick Access** to pin it. Middle-click another folder to open it in a new tab.
 
-Use + in the upper left to pin the current folder. A check mark replaces + when the folder is pinned. Click the check mark to unpin it. Right-click a folder and choose Pin to TurboFiles Quick Access to pin it without navigating. TurboFiles stores these shortcuts separately from Windows Explorer.
+English is the first-run default. Use **EN / VI** to switch languages and the moon or sun button to change themes. TurboFiles saves preferences and pins in `%LOCALAPPDATA%\TurboFiles`. It imports earlier Rattle Files settings when the corresponding files are missing. Open tabs last for the current session.
 
-Nhấn + cạnh Truy cập nhanh để ghim thư mục hiện tại. Thư mục mới ghim nằm trên cùng. Nhấp chuột giữa để mở trong thẻ mới. Nhấp chuột phải hoặc rê chuột rồi nhấn × để bỏ ghim. Thao tác bỏ ghim chỉ thay đổi danh sách phím tắt. Cuộn chuột ở thanh bên để xem các mục ngoài màn hình. Danh sách lưu tại %LOCALAPPDATA%\TurboFiles\quick-access.txt.
+## Working with files
 
-## Menu chuột phải
+- **Jump or filter.** Type `P` in the file list to select the first matching name. Repeat it to cycle through matches, or type `Par` within one second to narrow the prefix. Press Enter to open the selection. Use Ctrl+F to filter the current folder instead.
+- **Select a group.** Use checkboxes, Ctrl+click, Shift+click or drag across rows. Ctrl+A selects all matching items, including those off screen. Filtering drops selections that no longer match.
+- **Move between tabs.** Each tab remembers its folder history, selection, filter and sort order. Copy or cut a selection, switch tabs and paste. The status bar shows the selection count.
+- **Use the Windows Shell.** Right-click a selected group or empty space for the classic Shell menu. Compatible extensions such as TortoiseGit and 7-Zip decide which commands apply. Shift+right-click requests extended verbs. A separate process hosts extensions with your user permissions. Only load trusted extensions.
+- **Review before deletion.** Check the paths and scroll through long selections. Cancel is the default in the TurboFiles confirmation. Some drives and Shell commands can bypass the Recycle Bin. Read any additional Windows prompts.
 
-Nhấp phải trong danh sách để mở thẳng menu Shell cổ điển, kèm các lệnh TurboFiles. Nếu mục đã được chọn, tất cả mục đang chọn được gửi cùng lúc. Nhấp phải mục khác chỉ chọn mục đó. Nhấp phải vùng trống dưới danh sách để mở menu của thư mục hiện tại. Shift + nhấp phải yêu cầu thêm các lệnh mở rộng và ẩn lệnh riêng của ứng dụng.
+### Screenshots
 
-Menu do Windows và các extension x64 tương thích cung cấp. Từng extension quyết định các lệnh phù hợp với loại tệp, số mục và trạng thái kho Git. Các extension chỉ cung cấp menu hiện đại hoặc cần dịch vụ riêng của Explorer có thể không hoạt động. Màu và ngôn ngữ của menu do hệ thống và extension quyết định. Dùng F5 nếu một lệnh bên ngoài thay đổi tệp sau khi menu đóng.
+| Light theme · Vietnamese | Recycle Bin confirmation · English |
+| --- | --- |
+| [![Light theme with Quick Access and multi-selection](docs/images/light.png)](docs/images/light.png) | [![Folder confirmation with Cancel focused](docs/images/recycle.png)](docs/images/recycle.png) |
 
-The application starts a separate instance of the same executable in STA mode for each menu. src/shell.rs binds the selected child IDs to the parent Shell folder, or requests the background view menu. The helper invokes native verbs. The main process handles tab navigation and inline renaming. The helper isolates crashes but has the same user permissions. Only use trusted extensions.
+[View a multi-item confirmation](docs/images/selection.png) · [App logo](docs/images/logo.svg)
 
-Run cargo test --release --locked -- --include-ignored to include tests that load installed extensions and open and cancel native menus. These checks do not execute third-party commands.
+The screenshots come from the v1.0.0 executable’s built-in renderer using sample folders. The captures show the client area without the Windows title bar.
 
-## Hộp thoại trong ứng dụng
+## Keyboard shortcuts
 
-Khi dùng Delete, nút xóa trên thanh công cụ hoặc lệnh Delete thông thường của Shell, hãy kiểm tra tên và thư mục trước khi xác nhận. Với danh sách dài, cuộn chuột hoặc dùng phím mũi tên lên/xuống để xem thêm. Esc và nút × hủy thao tác. Hủy được chọn mặc định. Dùng Tab để đổi nút và Enter để chọn. Hộp thoại lỗi và xác nhận mở nhiều thẻ cũng dùng giao diện sáng/tối của ứng dụng.
+| Keys | Action |
+| --- | --- |
+| Ctrl+T / Ctrl+W | Open a tab / close the current tab or last window |
+| Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab |
+| Ctrl+Enter | Open the selected folder in a new tab |
+| Ctrl+L / Ctrl+F | Focus the address bar / folder filter |
+| Backspace / F5 | Go to the parent folder / rescan |
+| Ctrl+A / Esc | Select all matching items / clear selection |
+| Shift+↑ / Shift+↓ | Extend a selection |
+| Ctrl+C / Ctrl+X / Ctrl+V | Copy / cut / paste within TurboFiles |
+| Ctrl+Shift+N / F2 | Create a folder / rename one item |
+| Delete | Review the selection before moving it to the Recycle Bin |
 
-Cảnh báo riêng của Windows và các extension có thể xuất hiện tiếp. Thao tác Shift + Delete trong menu Shell và lệnh xóa riêng của extension tuân theo hành vi của Windows hay extension. Không phải mọi vị trí đều hỗ trợ Thùng rác.
-
-## Build
-
-Windows x64, stable Rust MSVC, Visual Studio C++ Build Tools, Windows 10/11 SDK. Run from this directory so Cargo reads .cargo/config.toml. The build script embeds the icon with the Windows SDK resource compiler.
-
-```powershell
-cargo test --locked
-cargo clippy --all-targets --locked
-cargo build --release --locked
-```
-
-The release executable is target/release/TurboFiles.exe. src/main.rs handles Win32 messages, tabs and background work. src/model.rs handles file operations. src/selection.rs handles group selection and batch transfers. src/ui.rs renders the visible rows.
+File shortcuts apply when the list has focus. In a text field, Ctrl+A selects text.
 
 ## Performance
 
-Run the executable with --bench from a scratch folder. It writes or replaces rust.csv, light.bmp and dark.bmp in that folder. The benchmark reads System32 eleven times, sorts and filters entries, and draws the visible rows into a 1160 × 660 buffer with a hidden window. The first run warms caches. Timing excludes window startup, background message delivery and display latency.
+TurboFiles scans folders in the background, filters cached names and draws only the visible rows. The bundled benchmark measured **5,127 visible entries** in Windows System32 on an Intel Core i3-10105 at 3.70 GHz, Windows x64 build 26300.
+
+| Operation | Median of 10 warm runs |
+| --- | ---: |
+| Read directory entries and metadata | 6.77 ms |
+| Sort and filter | 0.77 ms |
+| Draw visible rows | 4.60 ms |
+| **Total per run** | **12.11 ms** |
+
+[Raw measurements](docs/benchmark.csv) include the first warm-up run. Each median was calculated independently. The benchmark uses a hidden 1160 × 660 drawing buffer. It excludes startup, message delivery and screen presentation. Results vary by machine and folder.
+
+To reproduce, run `TurboFiles.exe --bench` **from an empty scratch directory**. It creates or replaces `rust.csv`, `light.bmp` and `dark.bmp` in the working directory. Add `--notice-preview` in a sample directory to capture the confirmation UI.
+
+## Build from source
+
+Use Windows x64 with stable Rust for MSVC, Visual Studio C++ Build Tools and the Windows 10 or 11 SDK. Run these commands from the repository root so Cargo reads `.cargo/config.toml`.
+
+```powershell
+cargo test --locked
+cargo clippy --locked --all-targets -- -D warnings
+cargo build --release --locked
+.\target\release\TurboFiles.exe
+```
+
+To run the extra Shell tests, use `cargo test --release --locked -- --include-ignored`. These tests load installed extensions and briefly open and dismiss native menus.
+
+## Current limits
+
+Built-in transfers skip existing destinations and do not support cross-drive moves or copying links. A failed folder transfer can leave a partial copy. Press F5 after external changes. Extensions that require Explorer-specific services or only support the modern Windows 11 menu may be unavailable. The custom GDI controls can differ from standard Windows controls in accessibility and DPI behavior.

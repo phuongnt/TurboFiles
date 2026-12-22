@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="220" viewBox="0 0 1160 220" role="img" aria-labelledby="title">
+  <title id="title">TurboFiles — Your files. At turbo speed.</title>
+  <defs>
+    <linearGradient id="bg" x2="1" y2="0.3">
+      <stop stop-color="#101826"/><stop offset=".54" stop-color="#14294f"/><stop offset="1" stop-color="#2051bf"/>
+    </linearGradient>
+    <linearGradient id="trail">
+      <stop stop-color="#6fbaff" stop-opacity="0"/><stop offset="1" stop-color="#a2d8ff"/>
+    </linearGradient>
+  </defs>
+  <rect width="1160" height="220" fill="url(#bg)" rx="24"/>
+  <g transform="translate(59 54) scale(1.75)"><rect width="64" height="64" rx="14" fill="#275bd9"/><path d="M12 16H28L34 22H51V46H12Z" fill="#87cefa"/><path d="M17 28H55L50 48H12Z" fill="white"/></g>
+  <g font-family="Segoe UI,Arial,sans-serif">
+    <text x="204" y="112" font-size="68" font-weight="700" letter-spacing="-2" fill="white">TurboFiles</text>
+    <text x="207" y="157" font-size="28" fill="#bed7ff">Your files. At turbo speed.</text>
+  </g>
+  <g fill="none" stroke="url(#trail)" stroke-linecap="round">
+    <path d="M575 154H743Q756 154 764 141L813 67Q822 54 837 54H1079" stroke-width="2"/>
+    <path d="M560 177H774Q789 177 798 163L845 90Q854 77 867 77H1094" stroke-width="5"/>
+    <path d="M630 201H798Q819 201 828 186L876 113Q884 100 902 100H1130" stroke-width="2"/>
+    <path d="M701 215H837Q850 215 859 201L902 137Q911 124 928 124H1111" stroke-width="8"/>
+    <path d="M621 125H725Q737 125 746 112L790 45Q799 32 814 32H1037" stroke-width="7" opacity=".5"/>
+    <path d="M921 187L936 164Q944 151 959 151H1083" stroke-width="3"/>
+  </g>
+  <g fill="#ebf6ff"><circle cx="1094" cy="77" r="5"/><circle cx="1111" cy="124" r="7"/><circle cx="1037" cy="32" r="4"/></g>
+</svg>
