@@ -158,3 +158,21 @@ fn unicode_hdrop() {
     let block = file_block(&paths).unwrap();
     assert_eq!(unsafe { files(block.0) }, paths);
 }
+pub fn copy_paths(w: HWND, paths: &[PathBuf]) -> io::Result<()> {
+    let mut bytes = Vec::new();
+    for (i, p) in paths.iter().enumerate() {
+        if i > 0 {
+            bytes.extend([13, 0, 10, 0])
+        }
+        for u in p.as_os_str().encode_wide() {
+            bytes.extend(u.to_le_bytes())
+        }
+    }
+    bytes.extend([0, 0]);
+    let data = Block::bytes(&bytes)?;
+    let _guard = Guard::open(w)?;
+    if unsafe { EmptyClipboard() } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    data.send(CF_UNICODETEXT as u32)
+}

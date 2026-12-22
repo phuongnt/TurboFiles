@@ -7,22 +7,22 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/badges.svg" width="506" alt="v1.1.0 · Windows x64 · Rust · 804 KiB">
+  <img src="docs/images/badges.svg" width="506" alt="v1.2.0 · Windows x64 · Rust · 875 KiB">
 </p>
 
 <p align="center">
-  <a href="https://github.com/phuongnt/TurboFiles/releases/download/v1.1.0/TurboFiles.exe"><img src="docs/images/download.svg" width="270" alt="Tải TurboFiles.exe"></a>
+  <a href="https://github.com/phuongnt/TurboFiles/releases/download/v1.2.0/TurboFiles.exe"><img src="docs/images/download.svg" width="270" alt="Tải TurboFiles.exe"></a>
 </p>
 
 **TurboFiles** là trình quản lý tệp cho Windows viết bằng Rust và Win32. Bạn có thể mở thư mục nguồn và đích trong hai thẻ, gõ vài chữ để chọn nhanh tệp và dùng TortoiseGit ngay trong danh sách.
 
-[Thông tin phát hành và SHA-256](https://github.com/phuongnt/TurboFiles/releases/tag/v1.1.0) · [Phím tắt](#phím-tắt) · [Hiệu năng](#hiệu-năng) · [Biên dịch](#biên-dịch)
+[Thông tin phát hành và SHA-256](https://github.com/phuongnt/TurboFiles/releases/tag/v1.2.0) · [Phím tắt](#phím-tắt) · [Hiệu năng](#hiệu-năng) · [Biên dịch](#biên-dịch)
 
 ![TurboFiles ở chế độ sáng với hai thẻ, ba thư mục ghim và hai mục đang chọn](docs/images/light.png)
 
 ## Bắt đầu
 
-1. [Tải TurboFiles.exe cho Windows x64](https://github.com/phuongnt/TurboFiles/releases/download/v1.1.0/TurboFiles.exe). Đăng nhập bằng tài khoản GitHub có quyền truy cập kho riêng tư này.
+1. [Tải TurboFiles.exe cho Windows x64](https://github.com/phuongnt/TurboFiles/releases/download/v1.2.0/TurboFiles.exe). Đăng nhập bằng tài khoản GitHub có quyền truy cập kho riêng tư này.
 2. Mở trực tiếp tệp EXE. Ứng dụng không cần cài đặt, .NET hay WSL và giữ nguyên Windows Explorer.
 3. Mở một thư mục và nhấn **+** cạnh **Truy cập nhanh** để ghim. Nhấp chuột giữa vào thư mục khác để mở trong thẻ mới.
 
@@ -36,7 +36,17 @@ Tiếng Anh là ngôn ngữ mặc định lần đầu. Dùng **EN / VI** để 
 - **Mở menu Windows.** Nhấp phải vào nhóm đã chọn hoặc vùng trống để hiện menu Shell cổ điển. TortoiseGit, 7-Zip và các tiện ích tương thích tự quyết định lệnh nào phù hợp. Shift+nhấp phải để xem lệnh mở rộng. Tiện ích chạy trong tiến trình riêng với quyền người dùng của bạn. Chỉ sử dụng tiện ích đáng tin cậy.
 - **Kiểm tra trước khi xóa.** Xem đường dẫn và cuộn qua danh sách nếu có nhiều mục. Hộp thoại TurboFiles chọn sẵn nút Hủy. Một số ổ đĩa và lệnh Shell có thể bỏ qua Thùng rác. Hãy đọc kỹ cảnh báo của Windows.
 
-### Điểm mới trong v1.1.0
+### Điểm mới trong v1.2.0
+
+![Hai ngăn hiển thị Showcase và Exports](docs/images/dual.png)
+
+- **Hai ngăn.** F6 ghép thẻ hiện tại với thẻ kế tiếp hoặc tạo thêm một thẻ nếu cần. Nhấp vào từng ngăn hoặc nhấn Tab để chuyển. Hai ngăn cuộn độc lập. Kéo để sao chép, giữ Shift khi kéo để di chuyển.
+- **Quản lý thẻ.** Kéo thẻ lên thẻ khác để đổi thứ tự. Nhấp phải để nhân đôi, ghim hoặc bỏ ghim. Thẻ ghim được bảo vệ khỏi thao tác đóng nhầm và được lưu khi bật khôi phục phiên.
+- **Đường dẫn và điều hướng.** Sao chép mỗi đường dẫn đã chọn thành một dòng văn bản. Khi không chọn mục nào, ứng dụng sao chép đường dẫn thư mục hiện tại. Mở Windows Terminal tại thư mục hiện tại, dùng Windows PowerShell nếu cần. Dùng hai nút hông chuột để lùi hoặc tiến.
+- **Đổi tên hàng loạt.** Chọn nhiều mục rồi nhấn F2. Dùng `{name}` cho tên gốc và `{n}` để đánh số theo thứ tự danh sách. Ví dụ, `Trip-{n}` tạo `Trip-01.jpg`, `Trip-02.png` và giữ phần mở rộng. Ứng dụng kiểm tra trùng tên trước khi thực hiện. Lỗi giữa chừng có thể khiến một phần tệp đã đổi tên. Ctrl+Z hoàn tác các mục đã ghi nhận.
+- **Dung lượng ổ đĩa.** Thanh bên hiển thị số GiB còn trống và thanh dung lượng đã dùng của ổ cố định. Dữ liệu cập nhật nền mỗi phút hoặc khi nhấn F5.
+
+### Tích hợp Windows và cài đặt
 
 - **Tích hợp Windows.** Sao chép, cắt và dán tệp giữa TurboFiles và Explorer. Kéo tên hoặc biểu tượng vào thư mục, thẻ hoặc ứng dụng tương thích. Thả vào TurboFiles mặc định sẽ sao chép. Giữ Shift khi kéo trong TurboFiles để di chuyển.
 - **Điều hướng.** Nhấp vào từng phần của đường dẫn hoặc nhấn Ctrl+L để sửa. Thư mục hiện tại tự làm mới trên ổ đĩa có hỗ trợ. Biểu tượng Windows được tải ở luồng nền và lưu đệm.
@@ -51,12 +61,16 @@ Tiếng Anh là ngôn ngữ mặc định lần đầu. Dùng **EN / VI** để 
 
 [Xem xác nhận xóa một thư mục](docs/images/recycle.png) · [Logo ứng dụng](docs/images/logo.svg)
 
-Ảnh do chính TurboFiles v1.1.0 kết xuất với thư mục mẫu. Ảnh chỉ gồm vùng nội dung, không có thanh tiêu đề Windows.
+Ảnh do chính TurboFiles v1.2.0 kết xuất với thư mục mẫu. Ảnh chỉ gồm vùng nội dung, không có thanh tiêu đề Windows.
 
 ## Phím tắt
 
 | Phím | Chức năng |
 | --- | --- |
+| F6 / Tab | Bật hoặc tắt hai ngăn / chuyển ngăn |
+| Ctrl+Shift+D / Ctrl+Shift+P | Nhân đôi / ghim hoặc bỏ ghim thẻ |
+| Ctrl+Shift+C | Sao chép đường dẫn dạng văn bản |
+| Ctrl + phím dấu huyền | Mở Terminal |
 | Ctrl+T / Ctrl+W | Mở thẻ / đóng thẻ hoặc cửa sổ cuối |
 | Ctrl+Tab / Ctrl+Shift+Tab | Thẻ tiếp theo / trước đó |
 | Ctrl+Enter | Mở thư mục đã chọn trong thẻ mới |
@@ -68,25 +82,30 @@ Tiếng Anh là ngôn ngữ mặc định lần đầu. Dùng **EN / VI** để 
 | Ctrl+Shift+T | Mở lại thẻ vừa đóng |
 | Ctrl+Z | Hoàn tác thao tác tệp được hỗ trợ |
 | Ctrl+, | Mở Cài đặt |
-| Ctrl+Shift+N / F2 | Tạo thư mục / đổi tên một mục |
+| Ctrl+Shift+N / F2 | Tạo thư mục / đổi tên một hoặc nhiều mục |
 | Delete | Kiểm tra lựa chọn trước khi chuyển vào Thùng rác |
 
 Phím tắt thao tác tệp có hiệu lực khi danh sách có tiêu điểm. Trong ô nhập, Ctrl+A chọn văn bản.
 
 ## Hiệu năng
 
-TurboFiles quét thư mục trên luồng nền, lọc tên trong bộ nhớ và chỉ vẽ các hàng đang hiển thị. Phép đo dùng thư mục System32 với **5.127 mục** trên Windows x64 bản 26300, Intel Core i3-10105 3,70 GHz.
+![So sánh hai phiên bản](docs/images/benchmark.png)
 
-| Thao tác | Trung vị 10 lượt sau khi làm nóng |
-| --- | ---: |
-| Đọc danh sách và thuộc tính tệp | 4,59 ms |
-| Sắp xếp và lọc | 0,66 ms |
-| Vẽ các hàng đang hiển thị | 4,48 ms |
-| **Tổng thời gian mỗi lượt** | **9,71 ms** |
+| Một ngăn | v1.1.0 | v1.2.0 | Mức giảm |
+| --- | ---: | ---: | ---: |
+| System32, 5.127 mục | 9,47 ms | 8,87 ms | 6,3% |
+| 50.000 tệp văn bản trống | 51,44 ms | 41,52 ms | 19,3% |
+| RAM khi nhàn rỗi với 50.000 tệp | 29,43 MiB | 26,06 MiB | 11,5% |
 
-[Dữ liệu gốc](docs/benchmark.csv) gồm cả lần làm nóng đầu tiên. Trung vị từng cột được tính riêng. Phép đo dùng bộ đệm 1160 × 660 của cửa sổ ẩn, chưa tính khởi động, chuyển thông điệp và độ trễ màn hình. Kết quả phụ thuộc máy và thư mục.
+![TurboFiles hiển thị thư mục 50.000 tệp](docs/images/large.png)
 
-Để đo lại, chạy `TurboFiles.exe --bench` **từ thư mục tạm trống**. Lệnh tạo hoặc ghi đè `rust.csv`, `light.bmp` và `dark.bmp` trong thư mục làm việc. Thêm `--notice-preview` trong thư mục mẫu để chụp hộp thoại xác nhận.
+[Thời gian từng lượt](docs/benchmark.csv) · [Số liệu RAM và CPU](docs/idle.csv)
+
+Đo trên Windows x64, Intel Core i3-10105. Mỗi kết quả là trung vị 40 lượt qua bốn lần khởi chạy cho mỗi phiên bản, chạy xen kẽ và bỏ lượt làm nóng số 0. Thời gian gồm đọc danh sách, sắp xếp, lọc và vẽ các hàng đang hiển thị lên bộ đệm 1160 × 660. Phép đo loại trừ khởi động, trình bày lên màn hình và mở nội dung tệp. System32 dùng EXE v1.1.0 gốc. Với 50.000 tệp, bản v1.1.0 được biên dịch từ 5a1be24 và chỉ sửa thư mục đo để đọc TF_BENCH_DIR.
+
+Đo hai EXE phát hành cùng thư mục, chờ bốn giây rồi quan sát trong 12 giây. Bộ đếm không ghi nhận thêm thời gian CPU ở cả hai bản trong khoảng này. RAM là một mẫu bộ nhớ thường trú của tiến trình cho mỗi trường hợp. Kết quả phụ thuộc tải hệ thống và bộ nhớ đệm.
+
+Chạy `TurboFiles.exe --bench` từ thư mục tạm trống. Lệnh tạo hoặc ghi đè `rust.csv`, `light.bmp` và `dark.bmp`. Đặt `$env:TF_BENCH_DIR` thành đường dẫn tuyệt đối để thay System32. Thêm `--large-preview` để chụp thư mục đo, `--dual-preview` để chụp hai ngăn với thư mục mẫu có Exports hoặc `--notice-preview` để chụp xác nhận xóa.
 
 ## Biên dịch
 

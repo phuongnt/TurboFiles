@@ -6,12 +6,16 @@ use std::{
 #[derive(Debug)]
 pub struct Entry {
     pub path: PathBuf,
-    pub name: String,
     pub key: String,
     pub dir: bool,
     pub hidden: bool,
     pub size: u64,
     pub time: u64,
+}
+impl Entry {
+    pub fn name(&self) -> std::borrow::Cow<'_, str> {
+        self.path.file_name().unwrap_or_default().to_string_lossy()
+    }
 }
 pub fn scan(dir: &Path) -> io::Result<Vec<Entry>> {
     use std::{ffi::OsString, os::windows::ffi::OsStringExt};
@@ -50,16 +54,24 @@ pub fn scan(dir: &Path) -> io::Result<Vec<Entry>> {
                     .unwrap_or(data.cFileName.len());
                 let raw = &data.cFileName[..n];
                 if raw != [46] && raw != [46, 46] {
-                    let file = OsString::from_wide(raw);
-                    let path = dir.join(&file);
-                    let name = file
-                        .into_string()
-                        .unwrap_or_else(|s| s.to_string_lossy().into_owned());
+                    let (key, path) = if raw.iter().all(|&c| c < 128) {
+                        let mut name =
+                            String::from_utf8(raw.iter().map(|&v| v as u8).collect()).unwrap();
+                        let mut path =
+                            PathBuf::with_capacity(dir.as_os_str().len() + 1 + name.len());
+                        path.push(dir);
+                        path.push(&name);
+                        name.make_ascii_lowercase();
+                        (name, path)
+                    } else {
+                        let file = OsString::from_wide(raw);
+                        let path = dir.join(&file);
+                        (file.to_string_lossy().to_lowercase(), path)
+                    };
                     let directory = data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0;
                     let time = data.ftLastWriteTime;
                     items.push(Entry {
-                        key: name.to_lowercase(),
-                        name,
+                        key,
                         path,
                         dir: directory,
                         hidden: data.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN != 0,
@@ -74,6 +86,7 @@ pub fn scan(dir: &Path) -> io::Result<Vec<Entry>> {
                 if unsafe { FindNextFileW(handle, &mut data) } == 0 {
                     let e = io::Error::last_os_error();
                     return if e.raw_os_error() == Some(ERROR_NO_MORE_FILES as i32) {
+                        items.shrink_to_fit();
                         Ok(items)
                     } else {
                         Err(e)
@@ -89,7 +102,6 @@ pub fn scan(dir: &Path) -> io::Result<Vec<Entry>> {
             let name = f.file_name().to_string_lossy().into_owned();
             Ok(Entry {
                 key: name.to_lowercase(),
-                name,
                 path: f.path(),
                 dir: m.is_dir(),
                 hidden: m.file_attributes() & 2 != 0,
@@ -99,8 +111,9 @@ pub fn scan(dir: &Path) -> io::Result<Vec<Entry>> {
         })
         .collect()
 }
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Tab {
+    pub pinned: bool,
     pub history: Vec<PathBuf>,
     pub pos: usize,
     pub query: String,
@@ -148,7 +161,7 @@ impl Tab {
                     _ => std::cmp::Ordering::Equal,
                 }
                 .then_with(|| a.key.cmp(&b.key))
-                .then_with(|| a.name.cmp(&b.name));
+                .then_with(|| a.path.as_os_str().cmp(b.path.as_os_str()));
                 if self.rev {
                     c.reverse()
                 } else {

@@ -10,6 +10,7 @@ mod state;
 mod typeahead;
 mod ui;
 mod undo;
+mod workspace;
 use model::*;
 use std::{
     ffi::OsStr,
@@ -127,6 +128,14 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: WPARAM, b: LPARAM) -> LRESU
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Act {
+    Split,
+    Other,
+    OtherRow(usize),
+    Switch,
+    Duplicate,
+    PinTab,
+    CopyPath,
+    Terminal,
     None,
     Side(usize),
     PinHere,
@@ -165,6 +174,8 @@ enum Act {
     Scroll,
 }
 enum Event {
+    Other(u64, Box<workspace::Pane>),
+    Disks(Vec<(PathBuf, u64, u64)>),
     Undone(Vec<undo::Undo>, Option<String>),
     Shell(u64, shell::Request, i32),
     Scan(u64, io::Result<Vec<Entry>>, Option<state::Watch>),
@@ -174,6 +185,7 @@ enum Event {
     Done(undo::Outcome),
 }
 struct App {
+    space: workspace::Workspace,
     w: HWND,
     edits: [HWND; 3],
     fonts: [HFONT; 6],
@@ -287,8 +299,8 @@ impl App {
         self.hits.clear();
         self.drag = false;
         self.generation += 1;
-        self.data.clear();
-        self.rows.clear();
+        self.data = Vec::new();
+        self.rows = Vec::new();
         self.err.clear();
         let (dir, id, tx, hw) = (
             self.t().dir().to_owned(),
@@ -338,6 +350,12 @@ impl App {
     fn complete(&mut self) {
         while let Ok(e) = self.rx.try_recv() {
             match e {
+                Event::Other(epoch, p) => self.receive_other(epoch, *p),
+                Event::Disks(v) => {
+                    self.space.disk_pending = false;
+                    self.space.disks = v;
+                    self.repaint()
+                }
                 Event::Scan(id, r, watch) if id == self.generation => {
                     self.watch = watch;
                     self.loading = false;
@@ -387,6 +405,7 @@ impl App {
                 }
                 Event::Undone(items, err) => {
                     self.busy = false;
+                    self.load_other();
                     self.remember(items);
                     self.start();
                     if let Some(e) = err {
@@ -395,6 +414,7 @@ impl App {
                 }
                 Event::Done(out) => {
                     self.busy = false;
+                    self.load_other();
                     let total = out.total;
                     self.remember(out.undo);
                     let r = out.failed;
@@ -444,18 +464,37 @@ impl App {
     }
     fn choose(&mut self, n: usize) {
         if n < self.tabs.len() {
+            if self.space.pane.as_ref().is_some_and(|p| p.index == n) {
+                self.activate_other();
+                return;
+            }
             self.active = n;
             self.start()
         }
     }
     fn close(&mut self, n: usize) {
-        if n >= self.tabs.len() {
+        if n >= self.tabs.len() || self.tabs[n].pinned {
             return;
         }
         if self.tabs.len() == 1 {
             self.quit();
             return;
         }
+        if self
+            .space
+            .pane
+            .as_ref()
+            .is_some_and(|p| p.index == n || n == self.active)
+        {
+            self.space.pane = None
+        }
+        if let Some(p) = &mut self.space.pane {
+            if p.index > n {
+                p.index -= 1
+            }
+        }
+        self.hits.clear();
+        drag::clear();
         let removed = self.tabs.remove(n);
         if self.closed.len() >= 20 {
             self.closed.remove(0);
@@ -583,7 +622,13 @@ impl App {
         }
     }
     fn finish(&mut self, ok: bool) {
-        if ok {
+        if !self.space.batch.is_empty() {
+            if ok {
+                self.rename_many(text(self.edits[2]))
+            } else {
+                self.space.batch.clear()
+            }
+        } else if ok {
             let result =
                 target(self.t().dir(), &text(self.edits[2])).and_then(|dst| match &self.dialog {
                     Some(Some(src)) => {
@@ -663,6 +708,23 @@ impl App {
             return;
         }
         match a {
+            Split => self.toggle_split(),
+            Switch => {
+                self.activate_other();
+            }
+            PinTab => self.tm().pinned = !self.t().pinned,
+            Duplicate => self.duplicate(self.active),
+            CopyPath => {
+                let mut paths = self.chosen();
+                if paths.is_empty() {
+                    paths.push(self.t().dir().into())
+                }
+                self.copy_text(&paths)
+            }
+            Terminal => {
+                let dir = self.t().dir().to_owned();
+                self.terminal(&dir)
+            }
             Settings => self.toggle_settings(),
             Ancestors => self.ancestors_menu(),
             Crumb(i) => {
@@ -714,7 +776,11 @@ impl App {
                     self.open(p.into(), false)
                 }
             }
-            Refresh => self.start(),
+            Refresh => {
+                self.start();
+                self.load_other();
+                self.disks()
+            }
             Path | Search => unsafe {
                 if a == Path {
                     self.address = true;
@@ -726,7 +792,14 @@ impl App {
             },
             New if !self.busy => self.name(Option::None),
             Rename if !self.busy => {
-                if let Some(p) = self.selected() {
+                if !self.loading && self.t().selected.len() > 1 {
+                    self.space.batch = self.chosen();
+                    self.name(Option::None);
+                    set(self.edits[2], "{name}-{n}");
+                    unsafe {
+                        SendMessageW(self.edits[2], 0xb1, 0, -1);
+                    }
+                } else if let Some(p) = self.selected() {
                     self.name(Some(p))
                 }
             }
@@ -752,6 +825,7 @@ impl App {
             Hidden => {
                 self.hidden = !self.hidden;
                 self.save_options();
+                self.load_other();
                 self.filter()
             }
             Sort(c) if !self.loading => {
@@ -811,6 +885,12 @@ impl App {
             return true;
         }
         let a = match k {
+            117 => Act::Split,
+            9 if !ctrl && self.space.pane.is_some() && focus == self.w => Act::Switch,
+            68 if ctrl && shift => Act::Duplicate,
+            80 if ctrl && shift => Act::PinTab,
+            67 if ctrl && shift => Act::CopyPath,
+            192 if ctrl => Act::Terminal,
             188 if ctrl => Act::Settings,
             84 if ctrl && shift => Act::Reopen,
             84 if ctrl => Act::Plus,
@@ -891,12 +971,59 @@ impl App {
         if msg != WM_MOUSEMOVE {
             self.typeahead.clear()
         }
-        let a = self
+        let mut a = self
             .hits
             .iter()
             .rev()
             .find(|(r, _)| x >= r.left && x < r.right && y >= r.top && y < r.bottom)
             .map_or(Act::None, |h| h.1);
+        if let Some((i, start)) = self.space.tab_drag {
+            if msg == WM_LBUTTONUP {
+                self.space.tab_drag = None;
+                unsafe {
+                    ReleaseCapture();
+                }
+                match a {
+                    Act::Tab(j) | Act::Close(j) if (x - start).abs() > 5 => self.move_tab(i, j),
+                    _ => self.action(Act::Tab(i)),
+                }
+                return;
+            }
+            if msg == WM_MOUSEMOVE {
+                if self.hover != a {
+                    self.hover = a;
+                    self.repaint();
+                }
+                return;
+            }
+        }
+        if let Act::Tab(i) | Act::Close(i) = a {
+            if msg == WM_RBUTTONUP {
+                self.tab_menu(i);
+                return;
+            }
+            if msg == WM_LBUTTONDOWN && a == Act::Tab(i) {
+                self.space.tab_drag = Some((i, x));
+                unsafe {
+                    SetCapture(self.w);
+                }
+                return;
+            }
+        }
+        if matches!(
+            msg,
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_RBUTTONUP | WM_MBUTTONUP
+        ) && matches!(a, Act::Other | Act::OtherRow(_))
+        {
+            if !self.activate_other() {
+                return;
+            }
+            if let Act::OtherRow(n) = a {
+                a = Act::Row(n)
+            } else {
+                return;
+            }
+        }
         if let Some((n, sx, sy)) = self.pending_drag {
             if msg == WM_MOUSEMOVE && (x - sx).abs().max((y - sy).abs()) > 5 {
                 self.pending_drag = None;
@@ -964,8 +1091,8 @@ impl App {
                 if let Act::Row(n) = a {
                     unsafe {
                         SetFocus(self.w);
-                        if x >= 270
-                            && x < self.width - 379
+                        if x >= self.left_edge() + 32
+                            && (self.space.pane.is_some() || x < self.width - 379)
                             && GetKeyState(VK_CONTROL as i32) >= 0
                             && GetKeyState(VK_SHIFT as i32) >= 0
                             && !self.busy
@@ -983,7 +1110,7 @@ impl App {
                         }
                         self.pick(
                             n,
-                            x < 270 || GetKeyState(VK_CONTROL as i32) < 0,
+                            x < self.left_edge() + 32 || GetKeyState(VK_CONTROL as i32) < 0,
                             GetKeyState(VK_SHIFT as i32) < 0,
                             true,
                         );
@@ -991,7 +1118,7 @@ impl App {
                 }
             }
             WM_LBUTTONDOWN => self.action(a),
-            WM_LBUTTONDBLCLK if x < 270 && matches!(a, Act::Row(_)) => {
+            WM_LBUTTONDBLCLK if x < self.left_edge() + 32 && matches!(a, Act::Row(_)) => {
                 if let Act::Row(n) = a {
                     self.pick(n, true, false, false)
                 }
@@ -1027,6 +1154,8 @@ impl App {
             }
             WM_RBUTTONUP
                 if a == Act::None
+                    && !self.settings
+                    && self.dialog.is_none()
                     && x >= 238
                     && x < self.width - 24
                     && y >= 260
@@ -1058,7 +1187,9 @@ impl App {
         if !drag::register(self.w, self.tx.clone()) {
             self.error(self.l("Could not enable drag and drop.", "Không thể bật kéo thả."))
         }
-        SetTimer(self.w, 58, 180, None);
+        SetTimer(self.w, 58, 300, None);
+        SetTimer(self.w, 59, 60000, None);
+        self.disks();
         self.start();
         ShowWindow(
             self.w,
@@ -1075,6 +1206,14 @@ impl App {
         SetTimer(self.w, 42, 50, None);
         let mut m = MSG::default();
         while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
+            if m.message == WM_XBUTTONUP && !self.settings && self.dialog.is_none() {
+                self.action(if (m.wParam >> 16) == 1 {
+                    Act::Back
+                } else {
+                    Act::Forward
+                });
+                continue;
+            }
             if m.message == WM_KEYDOWN && self.key(m.wParam) {
                 continue;
             }
@@ -1087,6 +1226,15 @@ impl App {
                         .offset
                         .saturating_add_signed(delta as isize)
                         .min(self.sidebar_limit());
+                } else if self.other_at(p.x) && p.y >= 226 {
+                    let cap = self.capacity();
+                    if let Some(o) = &self.space.pane {
+                        let t = &mut self.tabs[o.index];
+                        t.top = t
+                            .top
+                            .saturating_add_signed(delta as isize)
+                            .min(o.rows.len().saturating_sub(cap))
+                    }
                 } else {
                     self.scroll(delta)
                 }
@@ -1106,7 +1254,22 @@ impl App {
                         }
                         continue;
                     }
+                    WM_TIMER if m.wParam == 59 => {
+                        self.disks();
+                        continue;
+                    }
                     WM_TIMER if m.wParam == 58 => {
+                        if GetCapture() != self.w {
+                            self.space.tab_drag = None
+                        }
+                        if !self.busy
+                            && self.dialog.is_none()
+                            && self.space.pane.as_ref().is_some_and(|p| {
+                                !p.pending && p.watch.as_ref().is_some_and(state::Watch::changed)
+                            })
+                        {
+                            self.load_other()
+                        }
                         if self.pending_drag.is_some() && GetCapture() != self.w {
                             self.pending_drag = None
                         }
@@ -1134,7 +1297,7 @@ impl App {
                             0 => {
                                 assert!(self.rows.len() >= 4);
                                 let last = self.rows.len() - 1;
-                                let ch = self.data[self.rows[last]].name.chars().next().unwrap();
+                                let ch = self.data[self.rows[last]].name().chars().next().unwrap();
                                 self.jump(ch);
                                 assert!(self.selected().is_some());
                                 self.reveal(last);
@@ -1228,6 +1391,34 @@ impl App {
                                 assert!(self.dialog.is_some());
                                 self.key(27);
                                 self.action(Act::Close(1));
+                            }
+                            7 => {
+                                assert_eq!(self.tabs.len(), 1);
+                                self.action(Act::PinTab);
+                                self.close(0);
+                                assert_eq!(self.tabs.len(), 1);
+                                assert!(self.t().pinned);
+                                self.action(Act::Duplicate);
+                                assert!(!self.t().pinned);
+                                assert_eq!(self.tabs[0].dir(), self.t().dir());
+                            }
+                            8 => {
+                                self.move_tab(1, 0);
+                                assert_eq!(self.active, 0);
+                                assert!(self.tabs[1].pinned);
+                                self.action(Act::Split);
+                            }
+                            9 => {
+                                if self.space.pane.as_ref().unwrap().pending {
+                                    continue;
+                                }
+                                assert!(self.activate_other());
+                                assert_eq!(self.active, 1);
+                                assert!(self.t().pinned);
+                                assert!(self.activate_other());
+                                assert_eq!(self.active, 0);
+                                self.action(Act::Split);
+                                self.close(0);
                             }
                             _ => {
                                 assert_eq!(self.tabs.len(), 1);
@@ -1355,6 +1546,7 @@ unsafe fn main_ui() {
         .and_then(|p| std::path::absolute(p).ok())
         .unwrap_or_else(home);
     let mut app = App {
+        space: Default::default(),
         w,
         edits,
         fonts,

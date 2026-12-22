@@ -43,7 +43,7 @@ fn encode(tabs: &[Tab], active: usize) -> String {
             s.push_str(&format!(
                 "{}\t{}\t{}\t{}\t{}\n",
                 t.col,
-                t.rev as u8,
+                (t.rev as u8) | ((t.pinned as u8) << 1),
                 t.top,
                 p,
                 t.query.replace(['\r', '\n'], "")
@@ -59,7 +59,8 @@ fn decode(s: &str) -> Option<(Vec<Tab>, usize)> {
         .filter_map(|line| {
             let mut parts = line.splitn(5, '\t');
             let col = parts.next()?.parse::<usize>().ok()?.min(2);
-            let rev = parts.next()? == "1";
+            let flags = parts.next()?.parse::<u8>().ok()?;
+            let rev = flags & 1 != 0;
             let top = parts.next()?.parse().ok()?;
             let path = PathBuf::from(parts.next()?);
             if !path.is_absolute() {
@@ -68,6 +69,7 @@ fn decode(s: &str) -> Option<(Vec<Tab>, usize)> {
             let mut t = Tab::new(path);
             t.col = col;
             t.rev = rev;
+            t.pinned = flags & 2 != 0;
             t.top = top;
             t.query = parts.next()?.into();
             Some(t)
@@ -122,6 +124,7 @@ impl App {
     pub fn reopen(&mut self) {
         if let Some((pos, t)) = self.closed.pop() {
             let at = pos.min(self.tabs.len());
+            self.adjust_insert(at);
             self.tabs.insert(at, t);
             self.choose(at)
         }
@@ -151,12 +154,14 @@ impl App {
             }
             3 => {
                 self.options.auto = !self.options.auto;
+                self.load_other();
                 self.start()
             }
             4 => self.options.icons = !self.options.icons,
             5 => self.options.crumbs = !self.options.crumbs,
             6 => {
                 self.hidden = !self.hidden;
+                self.load_other();
                 self.filter()
             }
             _ => return,
@@ -218,7 +223,7 @@ impl Watch {
             (h != INVALID_HANDLE_VALUE && !h.is_null()).then_some(Self(h as usize))
         }
     }
-    fn changed(&self) -> bool {
+    pub fn changed(&self) -> bool {
         unsafe {
             let h = self.0 as HANDLE;
             if WaitForSingleObject(h, 0) != WAIT_OBJECT_0 {
@@ -243,12 +248,13 @@ fn session_round_trip() {
     t.top = 7;
     t.col = 2;
     t.rev = true;
+    t.pinned = true;
     let (v, i) = decode(&encode(&[Tab::new(home()), t], 1)).unwrap();
     assert_eq!(i, 1);
     assert_eq!(v[i].dir(), Path::new(r"D:\Đồ án"));
     assert_eq!(v[i].query, "tài liệu");
     assert_eq!(v[i].top, 7);
-    assert!(v[i].rev);
+    assert!(v[i].rev && v[i].pinned);
     assert!(decode("").is_none());
     let mut options = Options::read("");
     options.icons = false;

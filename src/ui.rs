@@ -394,6 +394,33 @@ impl App {
                     true,
                     self.t().dir() == p,
                 );
+                if drives {
+                    if let Some((_, free, total)) =
+                        self.space.disks.iter().find(|(path, _, _)| path == p)
+                    {
+                        d.label(
+                            rect(100, y, 97, 32),
+                            &format!("{:.1} GiB", *free as f64 / 1073741824.),
+                            5,
+                            muted,
+                            true,
+                        );
+                        d.fill(rect(47, y + 30, 139, 3), d.line, 2);
+                        if *total > 0 {
+                            d.fill(
+                                rect(
+                                    47,
+                                    y + 30,
+                                    ((total.saturating_sub(*free) as f64 / *total as f64) * 139.)
+                                        as i32,
+                                    3,
+                                ),
+                                if free < &(total / 10) { 0xe55454 } else { blue },
+                                2,
+                            )
+                        }
+                    }
+                }
             }
             y += 40;
         }
@@ -431,7 +458,10 @@ impl App {
             let active = i == self.active;
             d.fill(
                 r,
-                if active || self.hover == Tab(i) {
+                if active
+                    || self.hover == Tab(i)
+                    || self.space.pane.as_ref().is_some_and(|p| p.index == i)
+                {
                     d.pale
                 } else {
                     d.soft
@@ -448,11 +478,18 @@ impl App {
                 false,
             );
             let close = rect(x + tw - 34, 16, 26, 28);
-            d.hit(close, Close(i));
-            if self.hover == Close(i) {
-                d.fill(close, d.line, 8)
+            if t.pinned {
+                d.icon(close, 0xe840, blue);
+            } else {
+                d.hit(close, Close(i));
+                if self.hover == Close(i) {
+                    d.fill(close, d.line, 8)
+                }
+                d.label(close, "×", 1, muted, true);
             }
-            d.label(close, "×", 1, muted, true);
+            if self.space.tab_drag.is_some() && matches!(self.hover,Tab(j)|Close(j) if i==j) {
+                d.fill(rect(x, 47, tw - 5, 3), blue, 2);
+            }
             x += tw;
         }
         d.button(rect(x, 12, 36, 36), Plus, 0xe710, "", true, false);
@@ -524,12 +561,25 @@ impl App {
             }
         }
         d.label(
-            rect(240, 117, right - 336, 42),
+            rect(240, 117, right - 476, 42),
             &self.title(self.t().dir()),
             3,
             ink,
             false,
         );
+        for (i, (a, c)) in [(CopyPath, 0xe71b), (Terminal, 0xe756), (Split, 0xe89f)]
+            .into_iter()
+            .enumerate()
+        {
+            d.button(
+                rect(right - 222 + i as i32 * 46, 120, 38, 35),
+                a,
+                c,
+                "",
+                true,
+                a == Split && self.space.pane.is_some(),
+            );
+        }
         d.button(
             rect(right - 84, 120, 38, 35),
             Undo,
@@ -564,7 +614,13 @@ impl App {
                 76,
                 (self.clip.is_some() || clipboard::available()) && !self.busy,
             ),
-            (Rename, 0xe8ac, l("Rename", "Đổi tên"), 98, count == 1),
+            (
+                Rename,
+                0xe8ac,
+                l("Rename", "Đổi tên"),
+                98,
+                sel && !self.busy,
+            ),
             (Trash, 0xe74d, l("Delete", "Xóa"), 88, sel && !self.busy),
         ] {
             let narrow = right - 238 < 753 && a != New;
@@ -587,131 +643,135 @@ impl App {
             true,
             false,
         );
-        let cols = [238, right - 355, right - 202, right - 12];
-        d.fill(rect(238, 226, right - 238, 33), d.soft, 8);
-        for (i, s) in [
-            l("Name", "Tên"),
-            l("Size", "Dung lượng"),
-            l("Date modified", "Sửa lần cuối"),
-        ]
-        .iter()
-        .enumerate()
-        {
-            let r = rect(cols[i], 226, cols[i + 1] - cols[i], 33);
-            d.hit(r, Sort(i));
-            if self.hover == Sort(i) {
-                d.fill(r, d.pale, 8)
-            }
-            d.label(
-                RECT {
-                    left: r.left + if i == 0 { 37 } else { 9 },
-                    ..r
-                },
-                &format!(
-                    "{}{}",
-                    s,
-                    if i != self.t().col {
-                        ""
-                    } else if self.t().rev {
-                        "   ↓"
-                    } else {
-                        "   ↑"
-                    }
-                ),
-                1,
-                muted,
-                false,
-            )
-        }
-        let header = rect(238, 226, 32, 33);
-        d.hit(header, ToggleAll);
-        if count > 0 && count < self.rows.len() {
-            d.icon(header, 0xe739, blue);
-            d.fill(rect(249, 242, 10, 2), blue, 0)
+        if let Some(p) = &self.space.pane {
+            self.draw_pair(d, p)
         } else {
-            d.icon(
-                header,
-                if count > 0 { 0xe73a } else { 0xe739 },
-                if count > 0 || self.hover == ToggleAll {
-                    blue
-                } else {
-                    muted
-                },
-            );
-        }
-        for (n, &idx) in self
-            .rows
+            let cols = [238, right - 355, right - 202, right - 12];
+            d.fill(rect(238, 226, right - 238, 33), d.soft, 8);
+            for (i, s) in [
+                l("Name", "Tên"),
+                l("Size", "Dung lượng"),
+                l("Date modified", "Sửa lần cuối"),
+            ]
             .iter()
             .enumerate()
-            .skip(self.t().top)
-            .take(self.capacity())
-        {
-            let f = &self.data[idx];
-            let y = 260 + 36 * (n - self.t().top) as i32;
-            let r = rect(238, y, right - 249, 36);
-            d.hit(r, Row(n));
-            if self.t().selected.contains(&f.path) {
-                d.fill(r, d.pale, 10)
-            } else if self.hover == Row(n) {
-                d.fill(r, d.soft, 10)
+            {
+                let r = rect(cols[i], 226, cols[i + 1] - cols[i], 33);
+                d.hit(r, Sort(i));
+                if self.hover == Sort(i) {
+                    d.fill(r, d.pale, 8)
+                }
+                d.label(
+                    RECT {
+                        left: r.left + if i == 0 { 37 } else { 9 },
+                        ..r
+                    },
+                    &format!(
+                        "{}{}",
+                        s,
+                        if i != self.t().col {
+                            ""
+                        } else if self.t().rev {
+                            "   ↓"
+                        } else {
+                            "   ↑"
+                        }
+                    ),
+                    1,
+                    muted,
+                    false,
+                )
             }
-            if self.options.icons && self.icons.draw(d.dc, f, 279, y + 10) {
-            } else if f.dir {
-                d.folder(276, y + 9, 22)
+            let header = rect(238, 226, 32, 33);
+            d.hit(header, ToggleAll);
+            if count > 0 && count < self.rows.len() {
+                d.icon(header, 0xe739, blue);
+                d.fill(rect(249, 242, 10, 2), blue, 0)
             } else {
-                let (glyph, col) = match f.key.rsplit('.').next().unwrap_or("") {
-                    "png" | "jpeg" | "jpg" | "gif" | "bmp" | "webp" => (0xeb9f, 0x32b780),
-                    "mp4" | "avi" | "mov" | "mkv" => (0xe714, 0x9370db),
-                    "mp3" | "wav" | "flac" => (0xe8d6, 0xed4791),
-                    "pdf" => (0xe8a5, 0xd96363),
-                    "zip" | "rar" | "7z" => (0xe7b8, 0xb15ad7),
-                    "exe" => (0xecaa, blue),
-                    "cs" | "rt" | "js" | "ps1" | "rs" => (0xe943, 0x14adac),
-                    _ => (0xe8a5, blue),
+                d.icon(
+                    header,
+                    if count > 0 { 0xe73a } else { 0xe739 },
+                    if count > 0 || self.hover == ToggleAll {
+                        blue
+                    } else {
+                        muted
+                    },
+                );
+            }
+            for (n, &idx) in self
+                .rows
+                .iter()
+                .enumerate()
+                .skip(self.t().top)
+                .take(self.capacity())
+            {
+                let f = &self.data[idx];
+                let y = 260 + 36 * (n - self.t().top) as i32;
+                let r = rect(238, y, right - 249, 36);
+                d.hit(r, Row(n));
+                if self.t().selected.contains(&f.path) {
+                    d.fill(r, d.pale, 10)
+                } else if self.hover == Row(n) {
+                    d.fill(r, d.soft, 10)
+                }
+                if self.options.icons && self.icons.draw(d.dc, f, 279, y + 10) {
+                } else if f.dir {
+                    d.folder(276, y + 9, 22)
+                } else {
+                    let (glyph, col) = match f.key.rsplit('.').next().unwrap_or("") {
+                        "png" | "jpeg" | "jpg" | "gif" | "bmp" | "webp" => (0xeb9f, 0x32b780),
+                        "mp4" | "avi" | "mov" | "mkv" => (0xe714, 0x9370db),
+                        "mp3" | "wav" | "flac" => (0xe8d6, 0xed4791),
+                        "pdf" => (0xe8a5, 0xd96363),
+                        "zip" | "rar" | "7z" => (0xe7b8, 0xb15ad7),
+                        "exe" => (0xecaa, blue),
+                        "cs" | "rt" | "js" | "ps1" | "rs" => (0xe943, 0x14adac),
+                        _ => (0xe8a5, blue),
+                    };
+                    d.icon(rect(269, y, 36, 36), glyph, col)
+                }
+                let checked = self.t().selected.contains(&f.path);
+                d.icon(
+                    rect(238, y, 32, 36),
+                    if checked { 0xe73a } else { 0xe739 },
+                    if checked { blue } else { muted },
+                );
+                d.label(rect(305, y, cols[1] - 313, 36), &f.name(), 0, ink, false);
+                d.label(
+                    rect(cols[1] + 9, y, 139, 36),
+                    &if f.dir { "—".into() } else { size(f.size) },
+                    0,
+                    muted,
+                    false,
+                );
+                d.label(
+                    rect(cols[2] + 9, y, 180, 36),
+                    &date(f.time),
+                    0,
+                    muted,
+                    false,
+                )
+            }
+            let cap = self.capacity();
+            if self.rows.len() > cap {
+                let len = (h - 302) as usize;
+                let thumb = (len * cap / self.rows.len()).max(26);
+                let y = 260 + (len - thumb) * self.t().top / (self.rows.len() - cap);
+                d.hit(rect(right - 12, 260, 16, len as _), Scroll);
+                d.fill(rect(right - 7, y as _, 6, thumb as _), d.line, 6);
+            }
+            if self.rows.is_empty() {
+                let s = if self.loading {
+                    l("Loading…", "Đang tải…")
+                } else if !self.err.is_empty() {
+                    &self.err
+                } else if self.t().query.is_empty() {
+                    l("This folder is empty", "Thư mục trống")
+                } else {
+                    l("No matching items", "Không tìm thấy mục phù hợp")
                 };
-                d.icon(rect(269, y, 36, 36), glyph, col)
+                d.label(rect(238, (h + 200) / 2, right - 238, 36), s, 1, muted, true)
             }
-            let checked = self.t().selected.contains(&f.path);
-            d.icon(
-                rect(238, y, 32, 36),
-                if checked { 0xe73a } else { 0xe739 },
-                if checked { blue } else { muted },
-            );
-            d.label(rect(305, y, cols[1] - 313, 36), &f.name, 0, ink, false);
-            d.label(
-                rect(cols[1] + 9, y, 139, 36),
-                &if f.dir { "—".into() } else { size(f.size) },
-                0,
-                muted,
-                false,
-            );
-            d.label(
-                rect(cols[2] + 9, y, 180, 36),
-                &date(f.time),
-                0,
-                muted,
-                false,
-            )
-        }
-        let cap = self.capacity();
-        if self.rows.len() > cap {
-            let len = (h - 302) as usize;
-            let thumb = (len * cap / self.rows.len()).max(26);
-            let y = 260 + (len - thumb) * self.t().top / (self.rows.len() - cap);
-            d.hit(rect(right - 12, 260, 16, len as _), Scroll);
-            d.fill(rect(right - 7, y as _, 6, thumb as _), d.line, 6);
-        }
-        if self.rows.is_empty() {
-            let s = if self.loading {
-                l("Loading…", "Đang tải…")
-            } else if !self.err.is_empty() {
-                &self.err
-            } else if self.t().query.is_empty() {
-                l("This folder is empty", "Thư mục trống")
-            } else {
-                l("No matching items", "Không tìm thấy mục phù hợp")
-            };
-            d.label(rect(238, (h + 200) / 2, right - 238, 36), s, 1, muted, true)
         }
         d.fill(rect(238, h - 41, right - 238, 1), d.line, 0);
         let mut s = format!(
@@ -761,6 +821,20 @@ impl App {
                 _ => Option::None,
             };
             let hint = match self.hover {
+                Side(i) if self.side.get(i).is_some_and(|s| s.1 == "Drive") => l(
+                    "Available space • bar shows usage",
+                    "Dung lượng trống • thanh hiển thị mức sử dụng",
+                ),
+                Split => l("Dual pane (F6)", "Hai ngăn (F6)"),
+                Terminal => l("Open in Terminal (Ctrl+`)", "Mở trong Terminal (Ctrl+`)"),
+                CopyPath => l(
+                    "Copy path (Ctrl+Shift+C)",
+                    "Sao chép đường dẫn (Ctrl+Shift+C)",
+                ),
+                Tab(_) => l(
+                    "Drag to reorder • right-click for actions",
+                    "Kéo để sắp xếp • nhấp phải để xem lệnh",
+                ),
                 PinHere if pinned => l("Unpin current folder", "Bỏ ghim thư mục hiện tại"),
                 PinHere => l("Pin current folder", "Ghim thư mục hiện tại"),
                 Unpin(_) => l("Unpin", "Bỏ ghim"),
@@ -811,7 +885,12 @@ impl App {
             d.fill(rect(x - 220, y - 83, 440, 171), d.bg, 18);
             d.label(
                 rect(x - 196, y - 70, 388, 40),
-                if old.is_some() {
+                if !self.space.batch.is_empty() {
+                    l(
+                        "Batch rename · {name} + {n}",
+                        "Đổi tên hàng loạt · {name} + {n}",
+                    )
+                } else if old.is_some() {
                     l("Rename", "Đổi tên")
                 } else {
                     l("New folder", "Thư mục mới")
@@ -836,7 +915,11 @@ impl App {
         let dc = GetDC(self.w);
         let mut csv = String::from("entries,scan_ms,sort_filter_ms,visible_paint_ms,total_ms\n");
         self.tabs.push(Tab::new(
-            PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32"),
+            std::env::var_os("TF_BENCH_DIR")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| {
+                    PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32")
+                }),
         ));
         self.active = 1;
         self.sync();
@@ -859,12 +942,28 @@ impl App {
             );
         }
         fs::write("rust.csv", csv).unwrap();
-        self.tabs[1] = Tab::new(std::env::current_dir().unwrap());
+        self.disks();
+        if !std::env::args_os().any(|a| a == "--large-preview") {
+            self.tabs[1] = Tab::new(std::env::current_dir().unwrap());
+        }
         self.data = scan(self.t().dir()).unwrap();
         self.tabs[1].sort(&mut self.data);
         self.filter();
         self.pick(1, false, false, false);
         self.pick(3, true, false, false);
+        if std::env::args_os().any(|a| a == "--dual-preview") {
+            self.tabs[1].pinned = true;
+            self.tabs
+                .push(Tab::new(std::env::current_dir().unwrap().join("Exports")));
+            self.toggle_split();
+            for _ in 0..100 {
+                self.complete();
+                if self.space.pane.as_ref().is_some_and(|p| !p.pending) {
+                    break;
+                }
+                thread::sleep(std::time::Duration::from_millis(10));
+            }
+        }
         for b in [false, true] {
             self.dark = b;
             self.vi = !b;
@@ -879,8 +978,8 @@ impl App {
             }
             self.settings = std::env::args_os().any(|v| v == "--settings-preview");
             self.paint(dc, false);
-            for _ in 0..30 {
-                if self.icons.ready() {
+            for _ in 0..200 {
+                if self.icons.ready() && !self.space.disk_pending {
                     break;
                 }
                 thread::sleep(std::time::Duration::from_millis(10));
@@ -1060,6 +1159,118 @@ impl App {
                     0xffffff,
                     17,
                 );
+            }
+        }
+    }
+}
+
+impl App {
+    fn draw_pair(&self, d: &mut Draw, p: &workspace::Pane) {
+        let mid = self.midpoint();
+        for right in [false, true] {
+            let active = right == p.right_active;
+            let (t, rows, data, err, pending) = if active {
+                (self.t(), &self.rows, &self.data, &self.err, self.loading)
+            } else {
+                (&self.tabs[p.index], &p.rows, &p.data, &p.error, p.pending)
+            };
+            let x = if right { mid + 6 } else { 238 };
+            let end = if right { self.width - 24 } else { mid - 6 };
+            let w = end - x;
+            let h = self.height - 302;
+            let head = rect(x, 226, w, 33);
+            if !active {
+                d.hit(rect(x, 226, w, h + 34), Act::Other)
+            }
+            d.fill(head, if active { d.pale } else { d.soft }, 8);
+            if active {
+                d.hit(head, Act::Sort(0));
+                d.hit(rect(x, 226, 32, 33), Act::ToggleAll);
+                d.icon(
+                    rect(x, 226, 32, 33),
+                    if !rows.is_empty() && t.selected.len() == rows.len() {
+                        0xe73a
+                    } else {
+                        0xe739
+                    },
+                    d.blue,
+                );
+            } else {
+                d.folder(x + 9, 236, 16)
+            }
+            d.label(
+                rect(x + 34, 226, w - 111, 33),
+                &self.title(t.dir()),
+                1,
+                if active { d.blue } else { d.ink },
+                false,
+            );
+            d.label(
+                rect(end - 74, 226, 71, 33),
+                &rows.len().to_string(),
+                5,
+                d.muted,
+                true,
+            );
+            let cap = self.capacity();
+            let top = t.top.min(rows.len().saturating_sub(cap));
+            for (n, &idx) in rows.iter().enumerate().skip(top).take(cap) {
+                let f = &data[idx];
+                let y = 260 + (n - top) as i32 * 36;
+                let r = rect(x, y, w - 9, 36);
+                let act = if active {
+                    Act::Row(n)
+                } else {
+                    Act::OtherRow(n)
+                };
+                d.hit(r, act);
+                let picked = t.selected.contains(&f.path);
+                if picked || self.hover == act {
+                    d.fill(r, if picked { d.pale } else { d.soft }, 8)
+                }
+                if active || picked {
+                    d.icon(
+                        rect(x, y, 32, 36),
+                        if picked { 0xe73a } else { 0xe739 },
+                        if picked { d.blue } else { d.muted },
+                    )
+                }
+                if !(self.options.icons && self.icons.draw(d.dc, f, x + 38, y + 10)) {
+                    if f.dir {
+                        d.folder(x + 36, y + 10, 18)
+                    } else {
+                        d.icon(rect(x + 32, y, 26, 36), 0xe8a5, d.muted)
+                    }
+                }
+                let size_col = if !f.dir && w > 324 { 90 } else { 0 };
+                d.label(
+                    rect(x + 62, y, w - 76 - size_col, 36),
+                    &f.name(),
+                    0,
+                    d.ink,
+                    false,
+                );
+                if size_col > 0 {
+                    d.label(rect(end - 100, y, 86, 36), &size(f.size), 5, d.muted, false)
+                }
+            }
+            if rows.is_empty() {
+                let msg = if pending {
+                    self.l("Loading…", "Đang tải…")
+                } else if !err.is_empty() {
+                    err
+                } else {
+                    self.l("No items", "Không có mục")
+                };
+                d.label(rect(x, 260 + h / 2, w, 32), msg, 0, d.muted, true)
+            }
+            if rows.len() > cap {
+                let thumb = (h as usize * cap / rows.len()).max(26) as i32;
+                let y = 260 + ((h - thumb) as usize * top / (rows.len() - cap)) as i32;
+                if active {
+                    d.hit(rect(end - 10, 260, 12, h), Act::Scroll)
+                }
+                d.fill(rect(end - 6, y, 5, thumb), d.line, 5);
             }
         }
     }

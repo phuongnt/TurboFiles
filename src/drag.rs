@@ -38,6 +38,15 @@ pub fn targets(app: &App, hits: &[(RECT, Act)]) {
     )];
     for (r, action) in hits {
         let path = match *action {
+            Act::Other => app.tabs[app.space.pane.as_ref().unwrap().index].dir(),
+            Act::OtherRow(i) => {
+                let p = app.space.pane.as_ref().unwrap();
+                let f = &p.data[p.rows[i]];
+                if !f.dir {
+                    continue;
+                }
+                &f.path
+            }
             Act::Row(i) => {
                 let f = &app.data[app.rows[i]];
                 if !f.dir {

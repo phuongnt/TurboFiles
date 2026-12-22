@@ -101,7 +101,7 @@ fn initials_prefix_and_wrap() {
     ]
     .map(|s| Entry {
         path: s.into(),
-        name: s.into(),
+
         key: s.to_lowercase(),
         dir: !s.contains('.'),
         hidden: false,
