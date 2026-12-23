@@ -14,7 +14,8 @@ impl Drop for Icon {
     }
 }
 struct Cache {
-    ready: HashMap<OsString, Option<Icon>>,
+    ready: HashMap<OsString, (u64, Option<Icon>)>,
+    clock: u64,
     pending: HashSet<OsString>,
 }
 pub struct Icons {
@@ -62,6 +63,7 @@ impl Icons {
         Self {
             cache: RefCell::new(Cache {
                 ready: HashMap::new(),
+                clock: 0,
                 pending: HashSet::new(),
             }),
             jobs,
@@ -71,9 +73,18 @@ impl Icons {
         let mut c = self.cache.borrow_mut();
         c.pending.remove(&key);
         if c.ready.len() >= 512 {
-            c.ready.clear()
+            if let Some(old) = c
+                .ready
+                .iter()
+                .min_by_key(|(_, v)| v.0)
+                .map(|(k, _)| k.clone())
+            {
+                c.ready.remove(&old);
+            }
         }
-        c.ready.insert(key, icon);
+        c.clock += 1;
+        let now = c.clock;
+        c.ready.insert(key, (now, icon));
     }
     pub fn draw(&self, dc: HDC, f: &Entry, x: i32, y: i32) -> bool {
         let key = if f.dir {
@@ -91,7 +102,10 @@ impl Icons {
             ))
         };
         let mut c = self.cache.borrow_mut();
-        if let Some(icon) = c.ready.get(&key) {
+        c.clock += 1;
+        let now = c.clock;
+        if let Some((used, icon)) = c.ready.get_mut(&key) {
+            *used = now;
             return icon.as_ref().is_some_and(|i| unsafe {
                 DrawIconEx(dc, x, y, i.0 as HICON, 16, 16, 0, null_mut(), DI_NORMAL) != 0
             });

@@ -185,6 +185,7 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: WPARAM, b: LPARAM) -> LRESU
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Act {
+    Hub(features::Cmd),
     Developer(usize),
     Split,
     Other,
@@ -232,7 +233,14 @@ enum Act {
     Cancel,
     Scroll,
 }
+mod engine;
+mod features;
+mod search;
+mod transfer;
 enum Event {
+    Patch(u64, io::Result<Vec<(PathBuf, Option<Entry>)>>),
+    Results(search::Batch),
+    Transferred(undo::Outcome, usize),
     Developer(Box<dev::ResultMsg>),
     Other(u64, Box<workspace::Pane>),
     Disks(Vec<(PathBuf, u64, u64)>),
@@ -245,6 +253,7 @@ enum Event {
     Done(undo::Outcome),
 }
 struct App {
+    extra: features::Extras,
     dev: Option<Box<dev::Dev>>,
     space: workspace::Workspace,
     w: HWND,
@@ -348,6 +357,7 @@ impl App {
         }
     }
     fn start(&mut self) {
+        self.extra.reveal = None;
         self.dev_navigation();
         self.typeahead.clear();
         self.address = false;
@@ -375,9 +385,21 @@ impl App {
         let mut sort = Tab::new(PathBuf::new());
         sort.col = self.t().col;
         sort.rev = self.t().rev;
-        thread::spawn(move || {
-            let watch = if auto { state::Watch::new(&dir) } else { None };
-            let mut result = scan(&dir);
+        let fast = self.extra.cfg.fast;
+        let gen = self.extra.gen.clone();
+        gen.store(id, std::sync::atomic::Ordering::Release);
+        self.extra.pool.run(fast, move || {
+            if gen.load(std::sync::atomic::Ordering::Acquire) != id {
+                return;
+            }
+            let watch = if auto {
+                state::Watch::optimized(&dir, fast)
+            } else {
+                None
+            };
+            let mut result = model::scan_until(&dir, || {
+                gen.load(std::sync::atomic::Ordering::Relaxed) != id
+            });
             if let Ok(v) = &mut result {
                 sort.sort(v);
             }
@@ -390,7 +412,9 @@ impl App {
     }
     fn filter(&mut self) {
         self.typeahead.clear();
-        self.rows = self.t().filter(&self.data, self.hidden);
+        self.rows = self
+            .t()
+            .filter(&self.data, self.hidden, self.extra.cfg.search);
         self.stop_sweep();
         let t = &mut self.tabs[self.active];
         if !self.loading && !t.selected.is_empty() {
@@ -401,6 +425,13 @@ impl App {
                 .filter(|p| t.selected.contains(*p))
                 .cloned()
                 .collect();
+            t.selected_bytes = self
+                .rows
+                .iter()
+                .map(|&i| &self.data[i])
+                .filter(|f| t.selected.contains(&f.path))
+                .map(|f| f.size)
+                .sum();
             t.anchor = self
                 .rows
                 .iter()
@@ -413,6 +444,21 @@ impl App {
     fn complete(&mut self) {
         while let Ok(e) = self.rx.try_recv() {
             match e {
+                Event::Transferred(out, n) => self.finish_transfer(out, n),
+                Event::Results(b) => self.results(b),
+                Event::Patch(id, r) if id == self.generation => {
+                    self.refreshing = false;
+                    if let Ok(ch) = r {
+                        let keys: std::collections::HashSet<_> =
+                            ch.iter().map(|(p, _)| p).collect();
+                        self.data.retain(|e| !keys.contains(&e.path));
+                        self.data.extend(ch.into_iter().filter_map(|(_, e)| e));
+                        self.tabs[self.active].sort(&mut self.data);
+                        self.filter()
+                    } else {
+                        self.start()
+                    }
+                }
                 Event::Developer(msg) => self.result(*msg),
                 Event::Other(epoch, p) => self.receive_other(epoch, *p),
                 Event::Disks(v) => {
@@ -425,8 +471,18 @@ impl App {
                     self.loading = false;
                     match r {
                         Ok(v) => {
+                            self.track_folder();
                             self.data = v;
-                            self.filter()
+                            self.filter();
+                            if let Some(path) = self.extra.reveal.take() {
+                                if let Some(i) =
+                                    self.rows.iter().position(|&i| self.data[i].path == path)
+                                {
+                                    self.pick(i, false, false, false);
+                                    self.tm().top = i.saturating_sub(self.capacity() / 2);
+                                    self.scroll(0)
+                                }
+                            }
                         }
                         Err(e) => {
                             self.err = e.to_string();
@@ -574,6 +630,11 @@ impl App {
         }
     }
     fn quit(&mut self) {
+        if self.extra.manager.active.is_some() {
+            self.page(features::Page::Transfers);
+            return;
+        }
+        self.extra.save();
         if self.dev.as_ref().is_some_and(|d| d.working) {
             self.error("Wait for the Developer task to finish.");
             return;
@@ -759,6 +820,10 @@ impl App {
             KillTimer(self.w, 55);
         }
         use Act::*;
+        if let Hub(cmd) = a {
+            self.hub(cmd);
+            return;
+        }
         if self.dialog.is_some() {
             match a {
                 Ok => self.finish(true),
@@ -944,6 +1009,9 @@ impl App {
         self.shortcut(k, ctrl, shift)
     }
     fn shortcut(&mut self, k: usize, ctrl: bool, shift: bool) -> bool {
+        if let Some(v) = self.feature_key(k, ctrl, shift) {
+            return v;
+        }
         if let Some(handled) = self.dev_keys(k, ctrl, shift) {
             return handled;
         }
@@ -1093,9 +1161,31 @@ impl App {
             .rev()
             .find(|(r, _)| x >= r.left && x < r.right && y >= r.top && y < r.bottom)
             .map_or(Act::None, |h| h.1);
+        if let Some((i, x0, w)) = self.extra.dragcol {
+            if msg == WM_LBUTTONUP || unsafe { GetCapture() } != self.w {
+                self.extra.dragcol = None;
+                unsafe {
+                    ReleaseCapture();
+                }
+                self.extra.save()
+            } else if msg == WM_MOUSEMOVE {
+                self.extra.cfg.widths[i] = (w + x0 - x).clamp(60, 480);
+                self.repaint()
+            }
+            return;
+        }
+        if let Act::Hub(features::Cmd::Divider(i)) = a {
+            if msg == WM_LBUTTONDOWN {
+                unsafe {
+                    SetCapture(self.w);
+                }
+                self.extra.dragcol = Some((i, x, self.extra.cfg.widths[i]));
+                return;
+            }
+        }
         if self.overlay() && self.dialog.is_none() {
             if msg == WM_LBUTTONDOWN {
-                if matches!(a, Act::Developer(_)) {
+                if matches!(a, Act::Developer(_) | Act::Hub(_)) {
                     self.action(a)
                 } else {
                     unsafe {
@@ -1109,7 +1199,7 @@ impl App {
             }
             return;
         }
-        if msg == WM_LBUTTONDOWN && !matches!(a, Act::Developer(_)) {
+        if msg == WM_LBUTTONDOWN && !matches!(a, Act::Developer(_) | Act::Hub(_)) {
             if let Some(d) = &mut self.dev {
                 d.focus = false
             }
@@ -1220,10 +1310,23 @@ impl App {
         match msg {
             WM_MOUSEMOVE => {
                 if self.hover != a {
+                    let old = self.hover;
+                    let partial = self.extra.cfg.fast
+                        && !self.tip
+                        && matches!((old, a), (Act::Row(_), Act::Row(_)));
                     self.hover = a;
                     self.tip = false;
                     unsafe {
                         KillTimer(self.w, 55);
+                        if partial {
+                            for (r, b) in &self.hits {
+                                if *b == old || *b == a {
+                                    InvalidateRect(self.w, r, 0);
+                                }
+                            }
+                            SetTimer(self.w, 55, 600, None);
+                            return;
+                        }
                         if a != Act::None {
                             SetTimer(self.w, 55, 600, None);
                         }
@@ -1329,6 +1432,7 @@ impl App {
     }
     unsafe fn run(&mut self) {
         self.restore_session();
+        self.restore_args();
         self.layout();
         self.theme();
         if !drag::register(self.w, self.tx.clone()) {
@@ -1365,6 +1469,17 @@ impl App {
                 });
                 continue;
             }
+            if m.message == WM_SYSKEYDOWN
+                && self.extra.cfg.nav
+                && !self.overlay()
+                && !self.settings
+                && self.dialog.is_none()
+                && self.notice.is_none()
+                && matches!(m.wParam, 37..=39)
+            {
+                self.action([Act::Back, Act::Up, Act::Forward][m.wParam - 37]);
+                continue;
+            }
             if (m.message == WM_KEYDOWN
                 || (m.message == WM_SYSKEYDOWN
                     && self.dev.is_some()
@@ -1377,6 +1492,10 @@ impl App {
                 let delta = -((m.wParam >> 16) as i16 as i32).signum() * 3;
                 let mut p = m.pt;
                 ScreenToClient(self.w, &mut p);
+                if self.extra.mode.is_some() {
+                    self.step(delta.signum() * 3);
+                    continue;
+                }
                 if self.dev_wheel(p, delta) {
                     continue;
                 }
@@ -1416,7 +1535,8 @@ impl App {
                         {
                             continue;
                         }
-                        if GetFocus() == self.w
+                        if !self.overlay()
+                            && GetFocus() == self.w
                             && GetKeyState(VK_CONTROL as i32) >= 0
                             && GetKeyState(VK_MENU as i32) >= 0
                         {
@@ -1431,6 +1551,7 @@ impl App {
                         continue;
                     }
                     WM_TIMER if m.wParam == 58 => {
+                        self.feature_tick();
                         if GetCapture() != self.w {
                             self.space.tab_drag = None
                         }
@@ -1652,6 +1773,24 @@ impl App {
                                 assert!(!self.overlay());
                                 self.option(7);
                                 assert!(self.dev.is_none());
+                                use features::{Cmd, Page};
+                                self.page(Page::Features);
+                                for i in 0..6 {
+                                    self.hub(Cmd::Toggle(i));
+                                    assert!(!self.extra.cfg.flags()[i]);
+                                    self.hub(Cmd::Toggle(i));
+                                }
+                                self.hub(Cmd::Close);
+                                self.toggle_settings();
+                                self.shortcut(75, true, false);
+                                assert_eq!(self.extra.mode, Some(Page::Quick));
+                                self.shortcut(27, false, false);
+                                self.page(Page::Save);
+                                set(self.edits[2], "Demo");
+                                self.hub(Cmd::Submit);
+                                assert_eq!(self.extra.cfg.spaces.len(), 1);
+                                self.hub(Cmd::Pick(0));
+                                assert!(!self.overlay());
                                 self.quit();
                             }
                         }
@@ -1680,7 +1819,9 @@ impl App {
                         continue;
                     }
                     EDIT => {
-                        if m.wParam == 3 && self.overlay() {
+                        if m.wParam == 3 && self.extra.mode.is_some() {
+                            self.refine()
+                        } else if m.wParam == 3 && self.overlay() {
                             self.dev_filter();
                         }
                         if m.wParam == 2 {
@@ -1720,6 +1861,11 @@ impl App {
     }
 }
 unsafe fn main_ui() {
+    let extra = features::Extras::load();
+    if extra.cfg.style {
+        use windows_sys::Win32::UI::HiDpi::*;
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_UNAWARE_GDISCALED);
+    }
     let _ = windows_sys::Win32::System::Ole::OleInitialize(null());
     let instance = GetModuleHandleW(null());
     let name = wide("TurboFilesNative");
@@ -1748,7 +1894,7 @@ unsafe fn main_ui() {
         null(),
     );
     assert!(!w.is_null());
-    let fonts = ui::fonts();
+    let fonts = ui::fonts(extra.font());
     let edits = std::array::from_fn(|i| {
         let e = CreateWindowExW(
             0,
@@ -1776,6 +1922,7 @@ unsafe fn main_ui() {
         .and_then(|p| std::path::absolute(p).ok())
         .unwrap_or_else(home);
     let mut app = App {
+        extra,
         dev: (!cfg!(test) && pref.lines().any(|l| l == "developer")).then(dev::Dev::new),
         space: Default::default(),
         w,

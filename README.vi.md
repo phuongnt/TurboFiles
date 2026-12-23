@@ -7,26 +7,47 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/badges.svg" width="506" alt="v1.4.0 · Windows x64 · Rust · 1,445 KiB">
+  <img src="docs/images/badges.svg" width="506" alt="v1.5.0 · Windows x64 · Rust · 1.71 MiB">
 </p>
 
 <p align="center">
-  <a href="https://github.com/phuongnt/TurboFiles/releases/download/v1.4.0/TurboFiles.exe"><img src="docs/images/download.svg" width="270" alt="Tải TurboFiles.exe"></a>
+  <a href="https://github.com/phuongnt/TurboFiles/releases/download/v1.5.0/TurboFiles.exe"><img src="docs/images/download.svg" width="270" alt="Tải TurboFiles.exe"></a>
 </p>
 
 **TurboFiles** là trình quản lý tệp cho Windows viết bằng Rust và Win32. Bạn có thể mở thư mục nguồn và đích trong hai thẻ, gõ vài chữ để chọn nhanh tệp và dùng TortoiseGit ngay trong danh sách.
 
-[Thông tin phát hành và SHA-256](https://github.com/phuongnt/TurboFiles/releases/tag/v1.4.0) · [Phím tắt](#phím-tắt) · [Hiệu năng](#hiệu-năng) · [Biên dịch](#biên-dịch)
+[Thông tin phát hành và SHA-256](https://github.com/phuongnt/TurboFiles/releases/tag/v1.5.0) · [Phím tắt](#phím-tắt) · [Hiệu năng](#hiệu-năng) · [Biên dịch](#biên-dịch)
 
 ![TurboFiles ở chế độ sáng với hai thẻ, ba thư mục ghim và hai mục đang chọn](docs/images/light.png)
 
 ## Bắt đầu
 
-1. [Tải TurboFiles.exe cho Windows x64](https://github.com/phuongnt/TurboFiles/releases/download/v1.4.0/TurboFiles.exe). Đăng nhập bằng tài khoản GitHub có quyền truy cập kho riêng tư này.
+1. [Tải TurboFiles.exe cho Windows x64](https://github.com/phuongnt/TurboFiles/releases/download/v1.5.0/TurboFiles.exe). Đăng nhập bằng tài khoản GitHub có quyền truy cập kho riêng tư này.
 2. Mở trực tiếp tệp EXE. Ứng dụng không cần cài đặt, .NET hay WSL và giữ nguyên Windows Explorer.
 3. Mở một thư mục và nhấn **+** cạnh **Truy cập nhanh** để ghim. Nhấp chuột giữa vào thư mục khác để mở trong thẻ mới.
 
 Tiếng Anh là ngôn ngữ mặc định lần đầu. Dùng **EN / VI** để đổi ngôn ngữ và nút mặt trăng hoặc mặt trời để đổi giao diện. Các tùy chọn và thư mục ghim được lưu tại `%LOCALAPPDATA%\TurboFiles`. Nếu thiếu tệp cấu hình tương ứng, ứng dụng sẽ nhập thiết lập cũ từ Rattle Files. Khi thoát bình thường, TurboFiles lưu đường dẫn, bộ lọc, thứ tự sắp xếp và vị trí cuộn của từng thẻ vào `tabs.txt`. Mở ứng dụng không kèm tham số để khôi phục. Tắt tùy chọn này trong Cài đặt để xóa phiên đã lưu.
+
+## Điểm mới của v1.5.0
+
+Vào **Cài đặt → Tính năng** để bật hoặc tắt riêng từng nhóm. Mặc định bật cả sáu nhóm. Developer Mode vẫn tắt và có công tắc riêng. Cấu hình, thư mục gần đây, nhóm yêu thích và workspace nằm trong `%LOCALAPPDATA%\TurboFiles\features.json`.
+
+![Sáu công tắc trong Settings](docs/images/features.png)
+
+| Nhóm | Cách dùng |
+| --- | --- |
+| Tìm kiếm nhanh | **Ctrl+F** lọc thư mục hiện tại. **Ctrl+E** tìm cả thư mục con. Thử `tbf ext:rs !target !.git`, `size:>100MB`, `modified:today` hoặc `type:folder`. Tên khớp theo thứ tự chữ cái nhập vào. Kết quả trả theo đợt, tối đa 5.000 mục. Enter mở thư mục hoặc định vị tệp. Esc hủy tìm. |
+| Điều hướng thông minh | **Ctrl+K** tìm trong thẻ đang mở, mục ghim, nhóm yêu thích, vị trí và lịch sử. **Ctrl+H** hiện tối đa 100 thư mục gần đây. Dùng Yêu thích để thêm thư mục vào nhóm. Alt+←/→/↑ để lùi, tiến hoặc lên một cấp. Ctrl+N mở thêm cửa sổ. Ctrl+Shift+W nhân đôi bố cục cửa sổ. |
+| Quản lý truyền tệp | **Ctrl+J** mở hàng đợi sao chép và di chuyển. Xem tiến độ, tốc độ, thời gian ước tính, tạm dừng, tiếp tục hoặc hủy. Khi trùng tên có thể bỏ qua, giữ cả hai hoặc thay thế kèm bản dự phòng. Sao chép cùng thư mục tự thêm số. |
+| Không gian làm việc | Lưu nhóm thẻ theo tên, gồm đường dẫn, bộ lọc, thứ tự sắp xếp, ghim, vị trí cuộn và hai ngăn. Lưu cùng tên sẽ cập nhật cấu hình. Xuất bố cục hiện tại ra tệp JSON mới hoặc mở tệp JSON đáng tin cậy bằng đường dẫn. Chỉ tải các ngăn đang hiển thị. |
+| Giao diện nâng cao | Vào **Tùy chỉnh danh sách** để chọn chiều cao hàng, cỡ chữ, màu nhấn và cột loại, đuôi tệp, ngày tạo. Kéo đường phân cách để chỉnh độ rộng trong chế độ một ngăn. Di chuột xem đường dẫn, xem chữ khớp và tổng dung lượng tệp đã chọn. Khởi động lại để áp dụng DPI. |
+| Tối ưu hiệu năng | Tái sử dụng bộ đệm vẽ, giới hạn bộ nhớ đệm biểu tượng và Git, hủy lần quét cũ, cập nhật từng mục khi ổ đĩa hỗ trợ và giảm tần suất kiểm tra cửa sổ nền. Không lập chỉ mục thường trực. |
+
+![Tìm kiếm trong dự án Rust mẫu](docs/images/search.png)
+
+![Hàng thu gọn và ba cột bổ sung](docs/images/compact.png)
+
+**An toàn dữ liệu.** Khi di chuyển khác ổ, ứng dụng sao chép tạm, kiểm tra thông tin nguồn rồi mới xóa từng mục còn khớp. Sau khi hủy, hãy kiểm tra cả nguồn lẫn đích vì một số mục có thể đã chuyển xong. Replace giữ mục đích cũ bằng hậu tố đánh số `(previous 1)`. Ctrl+Z không hỗ trợ di chuyển khác ổ hoặc thay thế. Cần đủ dung lượng cho bản sao tạm và bản dự phòng.
 
 ## Developer Edition
 
@@ -107,7 +128,7 @@ Nhập JSON sẽ bổ sung lệnh có tên và phím tắt duy nhất. Xuất JS
 
 [Xem xác nhận xóa một thư mục](docs/images/recycle.png) · [Logo ứng dụng](docs/images/logo.svg)
 
-Ảnh do chính TurboFiles v1.4.0 kết xuất với thư mục mẫu. Ảnh chỉ gồm vùng nội dung, không có thanh tiêu đề Windows.
+Ảnh do chính TurboFiles v1.5.0 kết xuất với thư mục mẫu. Ảnh chỉ gồm vùng nội dung, không có thanh tiêu đề Windows.
 
 ## Phím tắt
 
@@ -137,20 +158,26 @@ Phím tắt thao tác tệp có hiệu lực khi danh sách có tiêu điểm. T
 
 ![Đo ba cấu hình trên cùng máy](docs/images/benchmark.png)
 
-| Một ngăn | v1.2.0 | v1.4.0 mặc định | v1.4.0 Developer |
+| Một ngăn | v1.4.0 | v1.5.0 mặc định | v1.5.0 Developer |
 | --- | ---: | ---: | ---: |
-| System32, 5.127 mục | 7,74 ms | 7,47 ms | 7,55 ms |
-| 50.000 tệp văn bản trống | 33,98 ms | 33,63 ms | 33,74 ms |
-| RAM với System32 | 16,75 MiB | 16,90 MiB | 16,95 MiB |
-| RAM với 50.000 tệp | 26,65 MiB | 26,53 MiB | 25,96 MiB |
+| System32 · 5,127 | 8.70 ms | 9.15 ms | 8.40 ms |
+| 50,000 | 39.43 ms | 38.60 ms | 39.53 ms |
+| 100,000 | 67.07 ms | 67.31 ms | 67.33 ms |
+| 100,000 · p95 | 80.51 ms | 71.83 ms | 78.39 ms |
+| RAM · System32 | 17.11 MiB | 16.99 MiB | 17.04 MiB |
+| RAM · 50,000 | 26.29 MiB | 25.99 MiB | 26.32 MiB |
+| RAM · 100,000 | 35.66 MiB | 35.49 MiB | 35.89 MiB |
+| CPU · nhàn rỗi · 100,000 | 0.10% | 0.00% | 0.10% |
 
-![Thư mục 50.000 tệp](docs/images/large.png)
+Hai bộ dữ liệu lớn dùng tệp .txt rỗng. P95 lấy mẫu thứ 57 trong 60 lượt xếp từ nhanh đến chậm.
+
+![Thư mục 100.000 tệp](docs/images/large.png)
 
 [Thời gian từng lượt](docs/benchmark.csv) · [Mẫu CPU và RAM](docs/idle.csv)
 
-Đo lại cả hai EXE phát hành trên cùng máy Windows x64, Intel Core i3-10105. Mỗi trung vị dùng 60 lượt qua sáu lần khởi chạy luân phiên cho từng cấu hình. Loại lượt làm nóng số 0. Phép đo gồm đọc danh sách, sắp xếp, lọc và vẽ hàng hiển thị vào bộ đệm 1160 × 660. Không tính khởi động, độ trễ màn hình và đọc nội dung tệp. Hai thư mục đo không chứa Git. Terminal đóng. Cấu hình Developer đo chi phí của giao diện đã bật, chưa tính tác vụ Git nền.
+Đo lại cả hai EXE phát hành trên cùng máy Windows x64, Intel Core i3-10105. Mỗi trung vị dùng 60 lượt qua sáu lần khởi chạy luân phiên cho từng cấu hình. Loại lượt làm nóng số 0. Phép đo gồm đọc danh sách, sắp xếp, lọc và vẽ hàng hiển thị vào bộ đệm 1160 × 660. Không tính khởi động, độ trễ màn hình và đọc nội dung tệp. Cả ba thư mục đo đều không chứa Git. Terminal đóng. Cấu hình Developer đo chi phí của giao diện đã bật, chưa tính tác vụ Git nền.
 
-RAM là một mẫu bộ nhớ thường trú sau bốn giây ổn định và 15 giây nhàn rỗi. Bộ đếm thời gian CPU của ứng dụng không tăng trong khoảng này, kể cả khi thử riêng một repo Git nhỏ. Phép đo không bao gồm tiến trình con và không chứng minh mức dùng CPU bằng 0. Chênh lệch nhỏ có thể do bộ nhớ đệm và tải hệ thống.
+RAM là một mẫu bộ nhớ thường trú cho mỗi cấu hình sau 4 giây ổn định và 15 giây nhàn rỗi. CPU được tính theo một lõi, không bao gồm tiến trình con. Mẫu 0 chỉ cho biết bộ đếm không tăng trong khoảng đo. Chênh lệch nhỏ có thể do tải hệ thống hoặc bộ nhớ đệm.
 
 Chạy `TurboFiles.exe --bench` từ thư mục tạm. Lệnh ghi đè `rust.csv`, `light.bmp` và `dark.bmp`. Đặt `$env:TF_BENCH_DIR` thành đường dẫn tuyệt đối để thay System32. Thêm `--large-preview` để chụp thư mục đo. Khi bật Developer Mode, dùng `--palette-preview`, `--terminal-preview`, `--custom-preview` hoặc `--compare-preview` với hai tệp mẫu before.rs và after.rs.
 
@@ -169,4 +196,4 @@ Các bài thử bổ sung còn kiểm tra ConPTY, PowerShell và Git với repo 
 
 ## Giới hạn hiện tại
 
-Chức năng sao chép tích hợp bỏ qua mục trùng tên, chưa hỗ trợ di chuyển khác ổ hoặc sao chép liên kết. Nếu có lỗi, thư mục đích có thể đã được sao chép một phần. Nhấn F5 nếu ổ đĩa không hỗ trợ thông báo thay đổi. Một số tiện ích chỉ hỗ trợ menu Windows 11 mới hoặc yêu cầu dịch vụ riêng của Explorer có thể không hoạt động. Các điều khiển GDI tự vẽ có thể khác điều khiển chuẩn về hỗ trợ trình đọc màn hình và tỷ lệ DPI.
+Trình quản lý không sao chép liên kết hoặc junction. Khi tắt quản lý truyền tệp, chế độ cũ bỏ qua mục trùng tên và không hỗ trợ di chuyển khác ổ. Một số nhãn mới vẫn hiển thị bằng tiếng Anh. Nhấn F5 nếu ổ đĩa không hỗ trợ thông báo thay đổi. Một số tiện ích chỉ hỗ trợ menu Windows 11 mới hoặc yêu cầu dịch vụ riêng của Explorer có thể không hoạt động. Các điều khiển GDI tự vẽ có thể khác điều khiển chuẩn về hỗ trợ trình đọc màn hình và tỷ lệ DPI.

@@ -30,7 +30,13 @@ impl App {
                 'M' => 0xd59621,
                 _ => d.muted,
             };
-            d.label(rect(x - 29, y, 28, 36), &m.to_string(), 1, ink, true);
+            d.label(
+                rect(x - 29, y, 28, self.row_height()),
+                &m.to_string(),
+                1,
+                ink,
+                true,
+            );
             29
         } else {
             0

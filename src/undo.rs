@@ -253,6 +253,16 @@ impl App {
             return;
         }
         let (tx, w) = (self.tx.clone(), self.w as usize);
+        if self.extra.cfg.transfers {
+            self.extra.manager.queue.push_back(transfer::Job {
+                paths,
+                dest,
+                cut,
+                sequence,
+            });
+            self.next_job();
+            return;
+        }
         self.busy = true;
         thread::spawn(move || {
             let result = batch(paths, &dest, cut, sequence);
@@ -320,4 +330,18 @@ fn recycle_roundtrip() {
     assert_eq!(fs::read_to_string(&path).unwrap(), "test contents");
     fs::remove_file(path).unwrap();
     fs::remove_dir(root).unwrap();
+}
+
+pub fn volume(path: &Path) -> io::Result<u32> {
+    Ok(identity(path)?.0)
+}
+pub fn copied(path: PathBuf, items: Vec<PathBuf>) -> io::Result<Undo> {
+    let entries = items
+        .into_iter()
+        .map(|p| stamp(&p).map(|s| (p, s)))
+        .collect::<io::Result<Vec<_>>>()?;
+    Ok(Undo {
+        path,
+        action: Reverse::Copy(entries),
+    })
 }

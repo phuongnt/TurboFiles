@@ -61,6 +61,7 @@ pub struct Dev {
     pub targets: Vec<Tool>,
     pub config: Config,
     pub repo: git::Repo,
+    cache: std::collections::VecDeque<(PathBuf, Instant, git::Repo)>,
     pub dir: PathBuf,
     pub pending: bool,
     pub serial: u64,
@@ -210,9 +211,11 @@ impl Dev {
 }
 impl App {
     pub fn overlay(&self) -> bool {
-        self.dev
-            .as_ref()
-            .is_some_and(|d| d.mode.is_some() || d.view.is_some())
+        self.extra.mode.is_some()
+            || self
+                .dev
+                .as_ref()
+                .is_some_and(|d| d.mode.is_some() || d.view.is_some())
     }
     pub fn panel(&self) -> i32 {
         if self.settings || self.overlay() || self.dialog.is_some() || self.notice.is_some() {
@@ -308,8 +311,34 @@ impl App {
         let dir = self.t().dir().to_owned();
         let d = self.dev.as_mut().unwrap();
         if dir != d.dir {
+            if self.extra.cfg.fast
+                && !d.changed
+                && !d.pending
+                && d.error.is_empty()
+                && d.repo.marks.len() <= 1024
+            {
+                if let Some(deadline) = d.next_check.filter(|v| *v > Instant::now()) {
+                    d.cache
+                        .push_front((d.dir.clone(), deadline, std::mem::take(&mut d.repo)));
+                    d.cache.truncate(6);
+                }
+            }
             d.dir = dir.clone();
             d.repo = Default::default();
+            if !force && self.extra.cfg.fast && !d.pending && !d.working {
+                if let Some(i) = d
+                    .cache
+                    .iter()
+                    .position(|(p, t, _)| p == &dir && *t > Instant::now())
+                {
+                    let (_, deadline, repo) = d.cache.remove(i).unwrap();
+                    d.next_check = Some(deadline);
+                    d.repo = repo;
+                    d.error.clear();
+                    d.changed = false;
+                    return;
+                }
+            }
             d.changed = true;
             d.error.clear()
         }
@@ -362,6 +391,7 @@ impl App {
                 }
             }
             ResultMsg::Job(result) => {
+                d.cache.clear();
                 d.working = false;
                 d.changed = true;
                 if self.dialog.is_none() && !self.settings && d.mode.is_none() {
@@ -780,7 +810,7 @@ impl App {
             return;
         }
         let follow = d.config.follow && d.shown && !d.terms.is_empty();
-        self.git_check(true);
+        self.git_check(false);
         if follow {
             let dir = self.t().dir().to_owned();
             let d = self.dev.as_mut().unwrap();

@@ -104,6 +104,7 @@ impl App {
         self.space.epoch += 1;
         p.pending = true;
         let t = &self.tabs[p.index];
+        let advanced = self.extra.cfg.search;
         let (dir, epoch, tx, hw, auto, hidden) = (
             t.dir().to_owned(),
             self.space.epoch,
@@ -128,7 +129,7 @@ impl App {
             match scan(sort.dir()) {
                 Ok(mut data) => {
                     sort.sort(&mut data);
-                    result.rows = sort.filter(&data, hidden);
+                    result.rows = sort.filter(&data, hidden, advanced);
                     result.data = data
                 }
                 Err(e) => result.error = e.to_string(),
@@ -158,6 +159,15 @@ impl App {
                     .cloned()
                     .collect();
             }
+            t.selected_bytes = if t.selected.is_empty() {
+                0
+            } else {
+                next.data
+                    .iter()
+                    .filter(|f| t.selected.contains(&f.path))
+                    .map(|f| f.size)
+                    .sum()
+            };
             t.lead = if t.selected.is_empty() {
                 None
             } else {

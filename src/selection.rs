@@ -30,6 +30,7 @@ impl App {
             .iter()
             .map(|&i| self.data[i].path.clone())
             .collect();
+        t.selected_bytes = self.rows.iter().map(|&i| self.data[i].size).sum();
         t.anchor = Some(0);
         t.lead = self.rows.len().checked_sub(1);
         self.repaint()
@@ -46,7 +47,7 @@ impl App {
         };
         let remove = ctrl && !shift && t.selected.contains(&self.data[self.rows[i]].path);
         if !ctrl {
-            t.selected.clear()
+            t.clear_selection()
         }
         if drag {
             self.sweep = Some(Sweep {
@@ -67,12 +68,7 @@ impl App {
         t.anchor = Some(first);
         t.lead = Some(i);
         for &idx in &self.rows[first.min(i)..=first.max(i)] {
-            let p = &self.data[idx].path;
-            if remove {
-                t.selected.remove(p);
-            } else {
-                t.selected.insert(p.clone());
-            }
+            t.change_selection(&self.data[idx], !remove);
         }
         self.repaint()
     }
@@ -94,7 +90,7 @@ impl App {
         let Some(s) = &self.sweep else { return };
         let pos = y.unwrap_or(s.y);
         let cap = self.capacity();
-        let offset = (pos - 260).div_euclid(36);
+        let offset = (pos - 260).div_euclid(self.row_height());
         let direction = if offset < 0 {
             -1
         } else if offset >= cap as i32 {
@@ -123,15 +119,14 @@ impl App {
         for n in s.last.min(i)..=s.last.max(i) {
             let p = &self.data[self.rows[n]].path;
             let inside = (s.first.min(i)..=s.first.max(i)).contains(&n);
-            if if inside {
-                !s.remove
-            } else {
-                s.base.contains(p)
-            } {
-                t.selected.insert(p.clone());
-            } else {
-                t.selected.remove(p);
-            }
+            t.change_selection(
+                &self.data[self.rows[n]],
+                if inside {
+                    !s.remove
+                } else {
+                    s.base.contains(p)
+                },
+            );
         }
         t.lead = Some(i);
         s.last = i;

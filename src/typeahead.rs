@@ -107,6 +107,7 @@ fn initials_prefix_and_wrap() {
         hidden: false,
         size: 0,
         time: 0,
+        created: 0,
     });
     let now = Instant::now();
     let mut t = TypeAhead::default();

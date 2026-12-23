@@ -2,7 +2,31 @@ use super::*;
 mod developer;
 mod notice;
 pub use notice::Notice;
-pub unsafe fn fonts() -> [HFONT; 6] {
+mod hub;
+impl features::Extras {
+    pub fn font(&self) -> i32 {
+        if self.cfg.style {
+            self.cfg.font.clamp(-1, 2)
+        } else {
+            0
+        }
+    }
+}
+impl App {
+    pub fn update_fonts(&mut self) {
+        unsafe {
+            let old = self.fonts;
+            self.fonts = fonts(self.extra.font());
+            for e in self.edits {
+                SendMessageW(e, WM_SETFONT, self.fonts[0] as usize, 1);
+            }
+            for f in old {
+                DeleteObject(f);
+            }
+        }
+    }
+}
+pub unsafe fn fonts(font: i32) -> [HFONT; 6] {
     [
         (-14, 400),
         (-14, 600),
@@ -13,7 +37,7 @@ pub unsafe fn fonts() -> [HFONT; 6] {
     ]
     .map(|(n, b)| {
         CreateFontW(
-            n,
+            if n == -14 { n - font } else { n },
             0,
             0,
             0,
@@ -162,10 +186,11 @@ impl App {
     pub fn sidebar_limit(&self) -> usize {
         let visible = ((self.height - 104) / 40).max(1) as usize;
         let fixed = self.side.iter().filter(|x| !self.pinned(&x.0)).count();
-        (self.pins.len() + fixed + 1 + usize::from(!self.pins.is_empty())).saturating_sub(visible)
+        (self.links().count() + self.pins.len() + fixed + 1 + usize::from(!self.pins.is_empty()))
+            .saturating_sub(visible)
     }
     pub fn capacity(&self) -> usize {
-        ((self.height - self.panel() - 302) / 36).max(1) as usize
+        ((self.height - self.panel() - 302) / self.row_height()).max(1) as usize
     }
     fn fields(&self) -> [RECT; 2] {
         let right = self.width - 24;
@@ -211,7 +236,9 @@ impl App {
                         && (i != 0 || self.address || !self.options.crumbs)
                         && self.notice.is_none()
                         && if overlay {
-                            i == 2 && self.dev.as_ref().is_some_and(|d| d.mode.is_some())
+                            i == 2
+                                && (self.extra.mode.is_some_and(features::Page::input)
+                                    || self.dev.as_ref().is_some_and(|d| d.mode.is_some()))
                         } else {
                             (i == 2) == self.dialog.is_some()
                         }
@@ -230,8 +257,19 @@ impl App {
     pub unsafe fn paint(&mut self, out: HDC, save: bool) {
         let (w, h) = (self.width, self.height);
         let dc = CreateCompatibleDC(out);
-        let bmp = CreateCompatibleBitmap(out, w, h);
+        let reuse = self.extra.cfg.fast && !save && w as i64 * h as i64 <= 4200000;
+        let bmp = if reuse {
+            self.extra.buffer.get(out, w, h)
+        } else {
+            CreateCompatibleBitmap(out, w, h)
+        };
         let old = SelectObject(dc, bmp);
+        if reuse && IsWindowVisible(self.w) != 0 {
+            let mut clip = RECT::default();
+            if GetClipBox(out, &mut clip) > 1 {
+                IntersectClipRect(dc, clip.left, clip.top, clip.right, clip.bottom);
+            }
+        }
         SelectObject(dc, GetStockObject(NULL_PEN));
         SelectObject(dc, GetStockObject(DC_BRUSH));
         SetBkMode(dc, TRANSPARENT as _);
@@ -243,6 +281,19 @@ impl App {
             [
                 0xffffff, 0xf5f7fb, 0x1a283d, 0x586981, 0xdee5ef, 0x275bd9, 0xe3ecff,
             ]
+        };
+        let blue = if self.extra.cfg.style {
+            match (self.extra.cfg.accent, self.dark) {
+                (1, true) => 0x68dfca,
+                (1, false) => 0x08796e,
+                (2, true) => 0xc4adff,
+                (2, false) => 0x724ac9,
+                (3, true) => 0xffb19c,
+                (3, false) => 0xb44822,
+                _ => blue,
+            }
+        } else {
+            blue
         };
         let mut d = Draw {
             tools: vec![],
@@ -260,6 +311,7 @@ impl App {
         };
         self.draw(&mut d);
         self.developer_draw(&mut d);
+        self.hub_draw(&mut d);
         if let Some(dev) = &mut self.dev {
             dev.targets = std::mem::take(&mut d.tools);
         }
@@ -305,7 +357,9 @@ impl App {
             );
             fs::write(if self.dark { "dark.bmp" } else { "light.bmp" }, bytes).unwrap();
         }
-        DeleteObject(bmp);
+        if !reuse {
+            DeleteObject(bmp);
+        }
         DeleteDC(dc);
     }
     fn draw(&self, d: &mut Draw) {
@@ -348,6 +402,19 @@ impl App {
         );
         let mut y = 108 - self.offset.min(self.sidebar_limit()) as i32 * 40;
         let visible = |y: i32| y >= 108 && y + 36 <= h;
+        for (p, g, name) in self.links() {
+            if visible(y) {
+                d.button(
+                    rect(12, y, 190, 36),
+                    Act::Hub(features::Cmd::Show(p)),
+                    g,
+                    name,
+                    true,
+                    p == features::Page::Transfers && self.extra.manager.active.is_some(),
+                )
+            }
+            y += 40;
+        }
         for (i, p) in self.pins.iter().enumerate() {
             if visible(y) {
                 let active = quick::same(self.t().dir(), p);
@@ -673,16 +740,34 @@ impl App {
         if let Some(p) = &self.space.pane {
             self.draw_pair(d, p)
         } else {
-            let cols = [238, right - 355, right - 202, right - 12];
+            let cfg = &self.extra.cfg;
+            let mut cols = [238; 7];
+            cols[6] = right - 12;
+            for i in (1..6).rev() {
+                let width = if !cfg.style {
+                    [0, 153, 190, 0, 0, 0][i]
+                } else if i < 3 || cfg.cols[i - 3] {
+                    cfg.widths[i].clamp(60, 480)
+                } else {
+                    0
+                };
+                cols[i] = (cols[i + 1] - width).max(410 + 60 * (i as i32 - 1));
+            }
             d.fill(rect(238, 226, right - 238, 33), d.soft, 8);
             for (i, s) in [
                 l("Name", "Tên"),
                 l("Size", "Dung lượng"),
                 l("Date modified", "Sửa lần cuối"),
+                l("Type", "Loại"),
+                l("Extension", "Đuôi"),
+                l("Created", "Ngày tạo"),
             ]
             .iter()
             .enumerate()
             {
+                if cols[i + 1] <= cols[i] {
+                    continue;
+                }
                 let r = rect(cols[i], 226, cols[i + 1] - cols[i], 33);
                 d.hit(r, Sort(i));
                 if self.hover == Sort(i) {
@@ -727,6 +812,15 @@ impl App {
                     );
                 }
             }
+            let word = if cfg.style && !self.t().query.is_empty() {
+                self.t()
+                    .query
+                    .split_whitespace()
+                    .find(|s| !s.contains(':') && !s.starts_with('!'))
+                    .map(str::to_lowercase)
+            } else {
+                Option::None
+            };
             let shift = 32 - self.check_width();
             for (n, &idx) in self
                 .rows
@@ -736,17 +830,21 @@ impl App {
                 .take(self.capacity())
             {
                 let f = &self.data[idx];
-                let y = 260 + 36 * (n - self.t().top) as i32;
-                let r = rect(238, y, right - 249, 36);
+                let y = 260 + self.row_height() * (n - self.t().top) as i32;
+                let r = rect(238, y, right - 249, self.row_height());
                 d.hit(r, Row(n));
                 if self.t().selected.contains(&f.path) {
                     d.fill(r, d.pale, 10)
                 } else if self.hover == Row(n) {
                     d.fill(r, d.soft, 10)
                 }
-                if self.options.icons && self.icons.draw(d.dc, f, 279 - shift, y + 10) {
+                if self.options.icons
+                    && self
+                        .icons
+                        .draw(d.dc, f, 279 - shift, y + self.row_height() / 2 - 8)
+                {
                 } else if f.dir {
-                    d.folder(276 - shift, y + 9, 22)
+                    d.folder(276 - shift, y + self.row_height() / 2 - 9, 22)
                 } else {
                     let (glyph, col) = match f.key.rsplit('.').next().unwrap_or("") {
                         "png" | "jpeg" | "jpg" | "gif" | "bmp" | "webp" => (0xeb9f, 0x32b780),
@@ -758,42 +856,105 @@ impl App {
                         "cs" | "rt" | "js" | "ps1" | "rs" => (0xe943, 0x14adac),
                         _ => (0xe8a5, blue),
                     };
-                    d.icon(rect(269 - shift, y, 36, 36), glyph, col)
+                    d.icon(rect(269 - shift, y, 36, self.row_height()), glyph, col)
                 }
                 if self.checkboxes {
                     let checked = self.t().selected.contains(&f.path);
                     d.icon(
-                        rect(238, y, 32, 36),
+                        rect(238, y, 32, self.row_height()),
                         if checked { 0xe73a } else { 0xe739 },
                         if checked { blue } else { muted },
                     );
+                }
+                if let Some(q) = &word {
+                    if let Some(pos) = f.key.find(q) {
+                        let name = f.name();
+                        if let (Some(before), Some(matched)) =
+                            (name.get(..pos), name.get(pos..pos + q.len()))
+                        {
+                            let measure = |s: &str| unsafe {
+                                SelectObject(d.dc, d.f[0]);
+                                let w = wide(s);
+                                let mut result = SIZE::default();
+                                GetTextExtentPoint32W(
+                                    d.dc,
+                                    w.as_ptr(),
+                                    (w.len() - 1) as i32,
+                                    &mut result,
+                                );
+                                result.cx
+                            };
+                            let x = 305 - shift + measure(before);
+                            let width = measure(matched).min(cols[1] - x - 35);
+                            if width > 0 {
+                                d.fill(
+                                    rect(x, y + self.row_height() / 2 - 10, width, 20),
+                                    if self.dark { 0x52452c } else { 0xffecaf },
+                                    3,
+                                )
+                            }
+                        }
+                    }
                 }
                 d.label(
                     rect(
                         305 - shift,
                         y,
                         cols[1] - 313 + shift - self.mark(d, f, cols[1], y),
-                        36,
+                        self.row_height(),
                     ),
                     &f.name(),
                     0,
-                    ink,
+                    if cfg.style && !self.t().query.is_empty() {
+                        blue
+                    } else {
+                        ink
+                    },
                     false,
                 );
-                d.label(
-                    rect(cols[1] + 9, y, 139, 36),
-                    &if f.dir { "—".into() } else { size(f.size) },
-                    0,
-                    muted,
-                    false,
-                );
-                d.label(
-                    rect(cols[2] + 9, y, 180, 36),
-                    &date(f.time),
-                    0,
-                    muted,
-                    false,
-                )
+                for i in 1..6 {
+                    if cols[i + 1] <= cols[i] {
+                        continue;
+                    }
+                    let value = match i {
+                        1 if f.dir => "—".into(),
+                        1 => size(f.size),
+                        2 => date(f.time),
+                        3 => if f.dir {
+                            l("Folder", "Thư mục")
+                        } else {
+                            l("File", "Tệp")
+                        }
+                        .into(),
+                        4 => f.ext().into(),
+                        _ => date(f.created),
+                    };
+                    d.label(
+                        rect(
+                            cols[i] + 7,
+                            y,
+                            cols[i + 1] - cols[i] - 10,
+                            self.row_height(),
+                        ),
+                        &value,
+                        0,
+                        muted,
+                        false,
+                    )
+                }
+            }
+            if cfg.style {
+                for i in 1..6 {
+                    if cols[i + 1] > cols[i] {
+                        let a = Hub(features::Cmd::Divider(i));
+                        d.hit(rect(cols[i] - 4, 226, 8, 33), a);
+                        d.fill(
+                            rect(cols[i], 234, 1, 17),
+                            if self.hover == a { blue } else { d.line },
+                            0,
+                        )
+                    }
+                }
             }
             let cap = self.capacity();
             if self.rows.len() > cap {
@@ -852,7 +1013,16 @@ impl App {
         if sel {
             d.label(
                 rect(right - 184, h - 40, 184, 39),
-                &format!("{} {}", count, l("selected", "mục đã chọn")),
+                &format!(
+                    "{} {}  {}",
+                    count,
+                    l("selected", "mục đã chọn"),
+                    if self.extra.cfg.style {
+                        size(self.t().selected_bytes)
+                    } else {
+                        String::new()
+                    }
+                ),
                 0,
                 muted,
                 true,
@@ -860,6 +1030,10 @@ impl App {
         }
         if self.tip && self.dialog.is_none() {
             let path_hint = match self.hover {
+                Row(i) if self.extra.cfg.style => self
+                    .rows
+                    .get(i)
+                    .map(|n| self.data[*n].path.display().to_string()),
                 Pinned(i) => self.pins.get(i).map(|p| p.display().to_string()),
                 _ => Option::None,
             };
@@ -1052,6 +1226,28 @@ impl App {
                 self.notice = Some(Notice::trash(&self.chosen()));
             }
             self.settings = std::env::args_os().any(|v| v == "--settings-preview");
+            use features::Page;
+            if std::env::args_os().any(|v| v == "--features-preview") {
+                self.page(Page::Features)
+            }
+            if std::env::args_os().any(|v| v == "--search-preview") {
+                self.page(Page::Deep);
+                set(self.edits[2], "ext:rs !.git");
+                self.refine();
+                for _ in 0..200 {
+                    self.complete();
+                    if !self.extra.pending {
+                        break;
+                    }
+                    thread::sleep(std::time::Duration::from_millis(10));
+                }
+            }
+            if std::env::args_os().any(|v| v == "--compact-preview") {
+                self.extra.cfg.compact = true;
+                self.extra.cfg.cols = [true; 3];
+                self.extra.cfg.accent = 1;
+            }
+
             self.paint(dc, false);
             for _ in 0..200 {
                 if self.icons.ready() && !self.space.disk_pending {
@@ -1160,6 +1356,14 @@ impl App {
     fn settings_panel(&self, d: &mut Draw) {
         d.hits.clear();
         let x = 248;
+        d.button(
+            rect(x + 148, 17, 184, 36),
+            Act::Hub(features::Cmd::Show(features::Page::Features)),
+            0xe713,
+            self.l("Features", "Tính năng"),
+            true,
+            true,
+        );
         let w = (self.width - 286).min(850);
         let l = |en, vi| self.l(en, vi);
         d.button(
@@ -1306,8 +1510,8 @@ impl App {
             let top = t.top.min(rows.len().saturating_sub(cap));
             for (n, &idx) in rows.iter().enumerate().skip(top).take(cap) {
                 let f = &data[idx];
-                let y = 260 + (n - top) as i32 * 36;
-                let r = rect(x, y, w - 9, 36);
+                let y = 260 + (n - top) as i32 * self.row_height();
+                let r = rect(x, y, w - 9, self.row_height());
                 let act = if active {
                     Act::Row(n)
                 } else {
@@ -1320,17 +1524,21 @@ impl App {
                 }
                 if self.checkboxes {
                     d.icon(
-                        rect(x, y, 32, 36),
+                        rect(x, y, 32, self.row_height()),
                         if picked { 0xe73a } else { 0xe739 },
                         if picked { d.blue } else { d.muted },
                     )
                 }
                 let origin = x + self.check_width();
-                if !(self.options.icons && self.icons.draw(d.dc, f, origin + 6, y + 10)) {
+                if !(self.options.icons
+                    && self
+                        .icons
+                        .draw(d.dc, f, origin + 6, y + self.row_height() / 2 - 8))
+                {
                     if f.dir {
-                        d.folder(origin + 4, y + 10, 18)
+                        d.folder(origin + 4, y + self.row_height() / 2 - 8, 18)
                     } else {
-                        d.icon(rect(origin, y, 26, 36), 0xe8a5, d.muted)
+                        d.icon(rect(origin, y, 26, self.row_height()), 0xe8a5, d.muted)
                     }
                 }
                 let size_col = if !f.dir && w > 324 { 90 } else { 0 };
@@ -1340,7 +1548,7 @@ impl App {
                         origin + 30,
                         y,
                         w - 44 - self.check_width() - size_col - mark,
-                        36,
+                        self.row_height(),
                     ),
                     &f.name(),
                     0,
@@ -1348,7 +1556,13 @@ impl App {
                     false,
                 );
                 if size_col > 0 {
-                    d.label(rect(end - 100, y, 86, 36), &size(f.size), 5, d.muted, false)
+                    d.label(
+                        rect(end - 100, y, 86, self.row_height()),
+                        &size(f.size),
+                        5,
+                        d.muted,
+                        false,
+                    )
                 }
             }
             if rows.is_empty() {

@@ -36,7 +36,7 @@ pub fn write(file: &Path, s: &str) -> io::Result<()> {
     fs::write(&tmp, s)?;
     fs::rename(tmp, file)
 }
-fn encode(tabs: &[Tab], active: usize) -> String {
+pub fn encode(tabs: &[Tab], active: usize) -> String {
     let mut s = format!("{active}\n");
     for t in tabs {
         if let Some(p) = t.dir().to_str() {
@@ -52,13 +52,13 @@ fn encode(tabs: &[Tab], active: usize) -> String {
     }
     s
 }
-fn decode(s: &str) -> Option<(Vec<Tab>, usize)> {
+pub fn decode(s: &str) -> Option<(Vec<Tab>, usize)> {
     let mut lines = s.lines();
     let active = lines.next()?.parse::<usize>().ok()?;
     let tabs: Vec<_> = lines
         .filter_map(|line| {
             let mut parts = line.splitn(5, '\t');
-            let col = parts.next()?.parse::<usize>().ok()?.min(2);
+            let col = parts.next()?.parse::<usize>().ok()?.min(5);
             let flags = parts.next()?.parse::<u8>().ok()?;
             let rev = flags & 1 != 0;
             let top = parts.next()?.parse().ok()?;
@@ -214,10 +214,28 @@ impl App {
                 self.w as usize,
                 self.generation,
             );
+            let mut names = Vec::new();
+            if let Some(d) = self.watch.as_mut().and_then(|w| w.1.as_mut()) {
+                names = d.changes();
+                if !d.pending() {
+                    self.start();
+                    return;
+                }
+            }
+            if !names.is_empty() {
+                self.extra.pool.run(true, move || {
+                    let changes = engine::patch(&dir, names);
+                    let _ = tx.send(Event::Patch(id, changes));
+                    unsafe {
+                        PostMessageW(hw as HWND, WAKE, 0, 0);
+                    }
+                });
+                return;
+            }
             let mut sort = Tab::new(PathBuf::new());
             sort.col = self.t().col;
             sort.rev = self.t().rev;
-            thread::spawn(move || {
+            self.extra.pool.run(self.extra.cfg.fast, move || {
                 let mut result = scan(&dir);
                 if let Ok(v) = &mut result {
                     sort.sort(v)
@@ -232,8 +250,16 @@ impl App {
 }
 // FindFirstChangeNotification waits in the kernel. The UI only polls the
 // handle, never the directory. One notification coalesces a burst of writes.
-pub struct Watch(usize);
+pub struct Watch(usize, Option<engine::Delta>);
 impl Watch {
+    pub fn optimized(path: &Path, fast: bool) -> Option<Self> {
+        if fast {
+            if let Some(d) = engine::Delta::new(path) {
+                return Some(Self(0, Some(d)));
+            }
+        }
+        Self::new(path)
+    }
     pub fn new(path: &Path) -> Option<Self> {
         unsafe {
             let h = FindFirstChangeNotificationW(
@@ -245,10 +271,13 @@ impl Watch {
                     | FILE_NOTIFY_CHANGE_ATTRIBUTES
                     | FILE_NOTIFY_CHANGE_SIZE,
             );
-            (h != INVALID_HANDLE_VALUE && !h.is_null()).then_some(Self(h as usize))
+            (h != INVALID_HANDLE_VALUE && !h.is_null()).then(|| Self(h as usize, None))
         }
     }
     pub fn changed(&self) -> bool {
+        if let Some(d) = &self.1 {
+            return d.ready();
+        }
         unsafe {
             let h = self.0 as HANDLE;
             if WaitForSingleObject(h, 0) != WAIT_OBJECT_0 {
@@ -262,7 +291,9 @@ impl Watch {
 impl Drop for Watch {
     fn drop(&mut self) {
         unsafe {
-            FindCloseChangeNotification(self.0 as HANDLE);
+            if self.0 != 0 {
+                FindCloseChangeNotification(self.0 as HANDLE);
+            }
         }
     }
 }

@@ -7,26 +7,47 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/badges.svg" width="506" alt="v1.4.0 · Windows x64 · Rust · 1,445 KiB">
+  <img src="docs/images/badges.svg" width="506" alt="v1.5.0 · Windows x64 · Rust · 1.71 MiB">
 </p>
 
 <p align="center">
-  <a href="https://github.com/phuongnt/TurboFiles/releases/download/v1.4.0/TurboFiles.exe"><img src="docs/images/download.svg" width="270" alt="Download TurboFiles.exe"></a>
+  <a href="https://github.com/phuongnt/TurboFiles/releases/download/v1.5.0/TurboFiles.exe"><img src="docs/images/download.svg" width="270" alt="Download TurboFiles.exe"></a>
 </p>
 
 **TurboFiles** is a native Windows file manager built with Rust and Win32. Keep a source folder and a destination open in separate tabs, type a few letters to jump to a file, and use installed tools such as TortoiseGit without leaving the file list.
 
-[Release notes and SHA-256](https://github.com/phuongnt/TurboFiles/releases/tag/v1.4.0) · [Keyboard shortcuts](#keyboard-shortcuts) · [Performance](#performance) · [Build from source](#build-from-source)
+[Release notes and SHA-256](https://github.com/phuongnt/TurboFiles/releases/tag/v1.5.0) · [Keyboard shortcuts](#keyboard-shortcuts) · [Performance](#performance) · [Build from source](#build-from-source)
 
 ![TurboFiles in dark mode with two tabs, three pinned folders and two selected folders](docs/images/dark.png)
 
 ## Get started
 
-1. [Download TurboFiles.exe for Windows x64](https://github.com/phuongnt/TurboFiles/releases/download/v1.4.0/TurboFiles.exe). Sign in with a GitHub account that has access to this private repository.
+1. [Download TurboFiles.exe for Windows x64](https://github.com/phuongnt/TurboFiles/releases/download/v1.5.0/TurboFiles.exe). Sign in with a GitHub account that has access to this private repository.
 2. Run the executable directly. No installer, .NET runtime or WSL is required. Windows Explorer stays in place.
 3. Open a folder and click **+** beside **Quick Access** to pin it. Middle-click another folder to open it in a new tab.
 
 English is the first-run default. Use **EN / VI** to switch languages and the moon or sun button to change themes. TurboFiles saves preferences and pins in `%LOCALAPPDATA%\TurboFiles`. It imports earlier Rattle Files settings when the corresponding files are missing. On a normal exit TurboFiles saves tab paths, filters, sort order and scroll positions in `tabs.txt`. Launch without arguments to restore them. Disable this in Settings to clear the saved session.
+
+## What's new in v1.5.0
+
+Open **Settings → Features** to switch each group on or off. All six start enabled. Developer Mode remains a separate opt-in. Settings, recent folders, groups and profiles are stored locally in `%LOCALAPPDATA%\TurboFiles\features.json`.
+
+![Six independent switches in Settings](docs/images/features.png)
+
+| Feature | How to use it |
+| --- | --- |
+| Instant Search | **Ctrl+F** filters this folder. **Ctrl+E** searches subfolders. Try `tbf ext:rs !target !.git`, `size:>100MB`, `modified:today` or `type:folder`. Names match letters in order. Results arrive in batches up to 5,000. Enter opens a folder or reveals a file. Esc cancels. |
+| Smart Navigation | **Ctrl+K** searches open tabs, pins, favorites, locations and recent folders. **Ctrl+H** shows the last 100 folders. Add the current folder to a named group under Favorites. Alt+←/→/↑ goes back, forward or up. Ctrl+N opens this folder in another window. Ctrl+Shift+W duplicates the window's tabs and pane layout. |
+| Transfer Manager | **Ctrl+J** opens the queue. Copy and move jobs run in order. View bytes, speed and estimated time, pause, resume or cancel. On collision, skip, keep both or replace with a backup. Copying within the same folder creates a numbered copy. |
+| Workspace Profiles | In **Workspaces**, save or restore named sets of tabs with paths, filters, sort order, pins, scroll positions and the second pane. Saving under the same name updates that profile. Export the current layout to a new JSON file or open a trusted JSON file by path. Only visible panes load initially. |
+| Professional UI | In **Customize file list**, switch density, font size, accent and optional Type, Extension and Created columns. Drag single-pane header dividers to resize. Hover for paths. See matching text and selected file sizes. Restart for DPI changes. |
+| Performance Engine | Reuses a drawing buffer, limits icon and Git caches, cancels stale scans, updates changed entries when supported and checks inactive windows less often. No persistent file index. |
+
+![Searching a sample Rust repository](docs/images/search.png)
+
+![Compact view with three additional columns](docs/images/compact.png)
+
+**Transfer safety.** A cross-volume move stages a copy, checks the source metadata, then removes matching source entries. Cancellation can leave completed items at the destination and remaining originals at the source. Check both locations before retrying. Replace renames the old destination to a numbered `(previous 1)` backup. Cross-volume moves and replacements are outside Ctrl+Z. Allow space for the staged copy and backups.
 
 ## Developer Edition
 
@@ -107,7 +128,7 @@ Import appends a JSON array with unique names and shortcuts. Export requires a n
 
 [View a multi-item confirmation](docs/images/selection.png) · [App logo](docs/images/logo.svg)
 
-The screenshots come from the v1.4.0 executable’s built-in renderer using sample folders. The captures show the client area without the Windows title bar.
+The screenshots come from the v1.5.0 executable’s built-in renderer using sample folders. The captures show the client area without the Windows title bar.
 
 ## Keyboard shortcuts
 
@@ -137,20 +158,26 @@ File shortcuts apply when the list has focus. In a text field, Ctrl+A selects te
 
 ![Three configurations on the same PC](docs/images/benchmark.png)
 
-| Single pane | v1.2.0 | v1.4.0 default | v1.4.0 Developer |
+| Single pane | v1.4.0 | v1.5.0 default | v1.5.0 Developer |
 | --- | ---: | ---: | ---: |
-| System32, 5,127 items | 7.74 ms | 7.47 ms | 7.55 ms |
-| 50,000 empty text files | 33.98 ms | 33.63 ms | 33.74 ms |
-| Working set, System32 | 16.75 MiB | 16.90 MiB | 16.95 MiB |
-| Working set, 50,000 files | 26.65 MiB | 26.53 MiB | 25.96 MiB |
+| System32 · 5,127 | 8.70 ms | 9.15 ms | 8.40 ms |
+| 50,000 | 39.43 ms | 38.60 ms | 39.53 ms |
+| 100,000 | 67.07 ms | 67.31 ms | 67.33 ms |
+| 100,000 · p95 | 80.51 ms | 71.83 ms | 78.39 ms |
+| RAM · System32 | 17.11 MiB | 16.99 MiB | 17.04 MiB |
+| RAM · 50,000 | 26.29 MiB | 25.99 MiB | 26.32 MiB |
+| RAM · 100,000 | 35.66 MiB | 35.49 MiB | 35.89 MiB |
+| CPU · idle · 100,000 | 0.10% | 0.00% | 0.10% |
 
-![50,000 files in the default view](docs/images/large.png)
+The two large folders contain empty .txt files. P95 is the 57th fastest sample out of 60.
+
+![100,000 files in the default view](docs/images/large.png)
 
 [Raw timings](docs/benchmark.csv) · [Idle samples](docs/idle.csv)
 
-We reran both release executables on the same Windows x64 PC with an Intel Core i3-10105. Each median covers 60 measured iterations per configuration across six launches in balanced order. Iteration zero of each launch is a warm-up. Timings cover scanning, sorting, filtering and drawing visible rows to a 1160 × 660 offscreen buffer. They exclude startup, display latency and reading file contents. Neither test folder was a Git repository. The terminal was closed. The developer timing measures the enabled UI, excluding Git background work.
+We reran both release executables on the same Windows x64 PC with an Intel Core i3-10105. Each median covers 60 measured iterations per configuration across six launches in balanced order. Iteration zero of each launch is a warm-up. Timings cover scanning, sorting, filtering and drawing visible rows to a 1160 × 660 offscreen buffer. They exclude startup, display latency and reading file contents. None of the test folders was a Git repository. The terminal was closed. The developer timing measures the enabled UI, excluding Git background work.
 
-RAM is one working set sample per configuration after four seconds to settle and 15 seconds idle. The process CPU counter recorded no additional ticks in those windows, including a separate small Git folder sample. This measurement excludes child processes and cannot establish zero CPU use. Small differences can reflect caching and system load.
+Each working set sample follows a four-second settling period and 15 seconds idle. CPU is expressed as a share of one core and excludes child processes. Zero means no additional CPU ticks were observed during the sample. Small differences can reflect system load and caching.
 
 Run `TurboFiles.exe --bench` in a scratch directory. It replaces `rust.csv`, `light.bmp` and `dark.bmp`. Set `$env:TF_BENCH_DIR` to an absolute path to override System32. Use `--large-preview` to capture the test folder. With Developer Mode enabled, use `--palette-preview`, `--terminal-preview`, `--custom-preview` or `--compare-preview` with sample files named before.rs and after.rs.
 
@@ -169,4 +196,4 @@ The optional tests also exercise ConPTY, PowerShell and Git against a temporary 
 
 ## Current limits
 
-Built-in transfers skip existing destinations and do not support cross-drive moves or copying links. A failed folder transfer can leave a partial copy. Use F5 if a drive lacks change notifications. Extensions that require Explorer-specific services or only support the modern Windows 11 menu may be unavailable. The custom GDI controls can differ from standard Windows controls in accessibility and DPI behavior.
+The manager skips links and junctions when copying. With Transfer Manager off, legacy transfers skip conflicts and cannot move across volumes. Some new labels remain in English in Vietnamese mode. Use F5 if a drive lacks change notifications. Extensions that require Explorer-specific services or only support the modern Windows 11 menu may be unavailable. The custom GDI controls can differ from standard Windows controls in accessibility and DPI behavior.

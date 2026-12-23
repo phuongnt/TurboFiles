@@ -11,13 +11,41 @@ pub struct Entry {
     pub hidden: bool,
     pub size: u64,
     pub time: u64,
+    pub created: u64,
 }
 impl Entry {
+    pub fn metadata(path: PathBuf, m: &fs::Metadata) -> Self {
+        Self {
+            key: path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_lowercase()
+                .into_boxed_str(),
+            path,
+            dir: m.is_dir(),
+            hidden: m.file_attributes() & 2 != 0,
+            size: if m.is_dir() { 0 } else { m.len() },
+            time: m.last_write_time(),
+            created: m.creation_time(),
+        }
+    }
+    pub fn ext(&self) -> &str {
+        if self.dir {
+            ""
+        } else {
+            self.key.rsplit_once('.').map_or("", |v| v.1)
+        }
+    }
+
     pub fn name(&self) -> std::borrow::Cow<'_, str> {
         self.path.file_name().unwrap_or_default().to_string_lossy()
     }
 }
 pub fn scan(dir: &Path) -> io::Result<Vec<Entry>> {
+    scan_until(dir, || false)
+}
+pub fn scan_until(dir: &Path, stale: impl Fn() -> bool) -> io::Result<Vec<Entry>> {
     use std::{ffi::OsString, os::windows::ffi::OsStringExt};
     use windows_sys::Win32::{Foundation::*, Storage::FileSystem::*};
     // Ask for basic metadata in large batches. Keep std's path handling for
@@ -47,6 +75,9 @@ pub fn scan(dir: &Path) -> io::Result<Vec<Entry>> {
             let _search = Search(handle);
             let mut items = Vec::with_capacity(128);
             loop {
+                if items.len() & 255 == 0 && stale() {
+                    return Err(io::ErrorKind::Interrupted.into());
+                }
                 let n = data
                     .cFileName
                     .iter()
@@ -72,6 +103,8 @@ pub fn scan(dir: &Path) -> io::Result<Vec<Entry>> {
                     let time = data.ftLastWriteTime;
                     items.push(Entry {
                         key: key.into_boxed_str(),
+                        created: (data.ftCreationTime.dwHighDateTime as u64) << 32
+                            | data.ftCreationTime.dwLowDateTime as u64,
                         path,
                         dir: directory,
                         hidden: data.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN != 0,
@@ -97,6 +130,9 @@ pub fn scan(dir: &Path) -> io::Result<Vec<Entry>> {
     }
     fs::read_dir(dir)?
         .map(|r| {
+            if stale() {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
             let f = r?;
             let m = f.metadata()?;
             let name = f.file_name().to_string_lossy().into_owned();
@@ -107,6 +143,7 @@ pub fn scan(dir: &Path) -> io::Result<Vec<Entry>> {
                 hidden: m.file_attributes() & 2 != 0,
                 size: if m.is_dir() { 0 } else { m.len() },
                 time: m.last_write_time(),
+                created: m.creation_time(),
             })
         })
         .collect()
@@ -119,6 +156,7 @@ pub struct Tab {
     pub query: String,
     pub col: usize,
     pub rev: bool,
+    pub selected_bytes: u64,
     pub selected: std::collections::HashSet<PathBuf>,
     pub anchor: Option<usize>,
     pub lead: Option<usize>,
@@ -142,7 +180,17 @@ impl Tab {
         }
         self.reset()
     }
+    pub fn change_selection(&mut self, e: &Entry, on: bool) {
+        if on {
+            if self.selected.insert(e.path.clone()) {
+                self.selected_bytes = self.selected_bytes.saturating_add(e.size)
+            }
+        } else if self.selected.remove(&e.path) {
+            self.selected_bytes = self.selected_bytes.saturating_sub(e.size)
+        }
+    }
     pub fn clear_selection(&mut self) {
+        self.selected_bytes = 0;
         self.selected.clear();
         self.lead = None;
         self.anchor = None;
@@ -158,6 +206,8 @@ impl Tab {
                 let c = match self.col {
                     1 => a.size.cmp(&b.size),
                     2 => a.time.cmp(&b.time),
+                    3 | 4 => a.ext().cmp(b.ext()),
+                    5 => a.created.cmp(&b.created),
                     _ => std::cmp::Ordering::Equal,
                 }
                 .then_with(|| a.key.cmp(&b.key))
@@ -170,7 +220,21 @@ impl Tab {
             })
         })
     }
-    pub fn filter(&self, items: &[Entry], hidden: bool) -> Vec<usize> {
+    pub fn filter(&self, items: &[Entry], hidden: bool, advanced: bool) -> Vec<usize> {
+        if advanced && !self.query.trim().is_empty() {
+            let q = crate::search::Query::new(&self.query);
+            return items
+                .iter()
+                .enumerate()
+                .filter_map(|(i, e)| ((hidden || !e.hidden) && q.matches(e)).then_some(i))
+                .collect();
+        }
+        if self.query.is_empty() {
+            let mut rows = Vec::with_capacity(items.len());
+            rows.extend((0..items.len()).filter(|&i| hidden || !items[i].hidden));
+            return rows;
+        }
+
         let q = self.query.to_lowercase();
         items
             .iter()
@@ -312,7 +376,7 @@ mod tests {
         t.sort(&mut v);
         assert!(v[0].dir);
         t.query = "VÍ".into();
-        assert_eq!(t.filter(&v, false), vec![1]);
+        assert_eq!(t.filter(&v, false, true), vec![1]);
         assert_eq!(size(1024), "1 KB");
         rename(&b.join("ví dụ.txt"), &b.join("new.txt"))?;
         fs::remove_dir_all(d)
