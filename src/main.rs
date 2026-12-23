@@ -90,6 +90,34 @@ const WAKE: u32 = WM_APP + 1;
 const EDIT: u32 = WM_APP + 2;
 const RESIZE: u32 = WM_APP + 3;
 
+// DefWindowProc runs a nested message loop while a window border is dragged.
+// Lend it the UI only for the duration of DispatchMessageW. Taking the pointer
+// out while painting prevents child-window callbacks reentering the same App.
+thread_local! {
+    static DISPATCH_UI: std::cell::Cell<*mut App> = const { std::cell::Cell::new(null_mut()) };
+}
+impl App {
+    unsafe fn dispatch(&mut self, msg: &MSG) {
+        let previous = DISPATCH_UI.replace(self);
+        DispatchMessageW(msg);
+        DISPATCH_UI.set(previous);
+    }
+
+    unsafe fn paint_window(&mut self) {
+        let mut ps = PAINTSTRUCT::default();
+        let dc = BeginPaint(self.w, &mut ps);
+        if !dc.is_null() && IsIconic(self.w) == 0 {
+            let mut client = RECT::default();
+            GetClientRect(self.w, &mut client);
+            if client.right != self.width || client.bottom != self.height {
+                self.layout();
+            }
+            self.paint(dc, false);
+        }
+        EndPaint(self.w, &ps);
+    }
+}
+
 static NIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 unsafe extern "system" fn proc(w: HWND, msg: u32, a: WPARAM, b: LPARAM) -> LRESULT {
     match msg {
@@ -101,7 +129,31 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: WPARAM, b: LPARAM) -> LRESU
             PostMessageW(w, WM_CLOSE, 0, 0);
             0
         }
-        WM_SIZE => {
+        WM_SIZE if a == SIZE_MINIMIZED as usize => 0,
+        WM_SIZE | WM_PAINT => {
+            let ptr = DISPATCH_UI.replace(null_mut());
+            if !ptr.is_null() && (*ptr).w == w {
+                let app = &mut *ptr;
+                if msg == WM_SIZE {
+                    app.layout();
+                    app.repaint();
+                    DISPATCH_UI.set(ptr);
+                    UpdateWindow(w);
+                } else {
+                    app.paint_window();
+                    DISPATCH_UI.set(ptr);
+                }
+                return 0;
+            }
+            DISPATCH_UI.set(ptr);
+            if msg == WM_SIZE {
+                PostMessageW(w, RESIZE, 0, 0);
+                0
+            } else {
+                DefWindowProcW(w, msg, a, b)
+            }
+        }
+        WM_EXITSIZEMOVE => {
             PostMessageW(w, RESIZE, 0, 0);
             0
         }
@@ -1412,6 +1464,34 @@ impl App {
                                 if self.space.pane.as_ref().unwrap().pending {
                                     continue;
                                 }
+                                // Simulate the nested sizing loop without pumping queued RESIZE.
+                                for (width, height) in [(980, 560), (1240, 780), (1040, 640)] {
+                                    assert_ne!(
+                                        SetWindowPos(
+                                            self.w,
+                                            null_mut(),
+                                            0,
+                                            0,
+                                            width,
+                                            height,
+                                            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER
+                                        ),
+                                        0
+                                    );
+                                    let mut client = RECT::default();
+                                    GetClientRect(self.w, &mut client);
+                                    self.dispatch(&MSG {
+                                        hwnd: self.w,
+                                        message: WM_SIZE,
+                                        ..Default::default()
+                                    });
+                                    assert_eq!(
+                                        (self.width, self.height),
+                                        (client.right, client.bottom)
+                                    );
+                                    assert!(self.hits.iter().any(|(r, a)| *a == Act::Settings
+                                        && r.right == client.right - 24));
+                                }
                                 assert!(self.activate_other());
                                 assert_eq!(self.active, 1);
                                 assert!(self.t().pinned);
@@ -1466,10 +1546,7 @@ impl App {
                         continue;
                     }
                     WM_PAINT => {
-                        let mut ps = PAINTSTRUCT::default();
-                        let dc = BeginPaint(self.w, &mut ps);
-                        self.paint(dc, false);
-                        EndPaint(self.w, &ps);
+                        self.paint_window();
                         continue;
                     }
                     WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK
@@ -1485,7 +1562,7 @@ impl App {
                 }
             }
             TranslateMessage(&m);
-            DispatchMessageW(&m);
+            self.dispatch(&m);
         }
     }
 }

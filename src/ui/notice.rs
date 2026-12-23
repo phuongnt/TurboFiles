@@ -360,10 +360,7 @@ impl App {
                         }
                         WM_CLOSE => break false,
                         WM_PAINT => {
-                            let mut ps = PAINTSTRUCT::default();
-                            let dc = BeginPaint(self.w, &mut ps);
-                            self.paint(dc, false);
-                            EndPaint(self.w, &ps);
+                            self.paint_window();
                             continue;
                         }
                         WM_KEYDOWN => {
@@ -424,7 +421,7 @@ impl App {
                     }
                 }
                 TranslateMessage(&m);
-                DispatchMessageW(&m);
+                self.dispatch(&m);
             };
             if GetCapture() == self.w {
                 ReleaseCapture();
