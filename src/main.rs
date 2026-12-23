@@ -186,6 +186,7 @@ enum Act {
     Switch,
     Duplicate,
     PinTab,
+    Checkboxes,
     CopyPath,
     Terminal,
     None,
@@ -255,6 +256,7 @@ struct App {
     tip: bool,
     dark: bool,
     vi: bool,
+    checkboxes: bool,
     hidden: bool,
     clip: Option<(Vec<PathBuf>, bool)>,
     sweep: Option<selection::Sweep>,
@@ -766,6 +768,7 @@ impl App {
             }
             PinTab => self.tm().pinned = !self.t().pinned,
             Duplicate => self.duplicate(self.active),
+            Checkboxes => self.checkboxes = !self.checkboxes,
             CopyPath => {
                 let mut paths = self.chosen();
                 if paths.is_empty() {
@@ -1019,6 +1022,13 @@ impl App {
         self.action(a);
         true
     }
+    fn check_width(&self) -> i32 {
+        if self.checkboxes {
+            32
+        } else {
+            0
+        }
+    }
     fn mouse(&mut self, msg: u32, x: i32, y: i32) {
         if msg != WM_MOUSEMOVE {
             self.typeahead.clear()
@@ -1143,7 +1153,7 @@ impl App {
                 if let Act::Row(n) = a {
                     unsafe {
                         SetFocus(self.w);
-                        if x >= self.left_edge() + 32
+                        if x >= self.left_edge() + self.check_width()
                             && (self.space.pane.is_some() || x < self.width - 379)
                             && GetKeyState(VK_CONTROL as i32) >= 0
                             && GetKeyState(VK_SHIFT as i32) >= 0
@@ -1162,7 +1172,8 @@ impl App {
                         }
                         self.pick(
                             n,
-                            x < self.left_edge() + 32 || GetKeyState(VK_CONTROL as i32) < 0,
+                            x < self.left_edge() + self.check_width()
+                                || GetKeyState(VK_CONTROL as i32) < 0,
                             GetKeyState(VK_SHIFT as i32) < 0,
                             true,
                         );
@@ -1170,7 +1181,9 @@ impl App {
                 }
             }
             WM_LBUTTONDOWN => self.action(a),
-            WM_LBUTTONDBLCLK if x < self.left_edge() + 32 && matches!(a, Act::Row(_)) => {
+            WM_LBUTTONDBLCLK
+                if x < self.left_edge() + self.check_width() && matches!(a, Act::Row(_)) =>
+            {
                 if let Act::Row(n) = a {
                     self.pick(n, true, false, false)
                 }
@@ -1357,6 +1370,21 @@ impl App {
                                     self.t().top <= last && last < self.t().top + self.capacity()
                                 );
                                 self.reveal(0);
+                                assert!(!self.checkboxes);
+                                assert!(!self.hits.iter().any(|(_, a)| *a == Act::ToggleAll));
+                                let (r, _) = *self
+                                    .hits
+                                    .iter()
+                                    .find(|(_, a)| *a == Act::Checkboxes)
+                                    .unwrap();
+                                self.mouse(WM_LBUTTONDOWN, r.left + 5, r.top + 5);
+                                self.mouse(WM_LBUTTONUP, r.left + 5, r.top + 5);
+                                assert!(self.checkboxes);
+                                assert!(self.selected().is_some());
+                                let dc = GetDC(self.w);
+                                self.paint(dc, false);
+                                ReleaseDC(self.w, dc);
+                                assert!(self.hits.iter().any(|(_, a)| *a == Act::ToggleAll));
                                 self.action(Act::None);
                                 self.mouse(WM_LBUTTONDOWN, 250, 272);
                                 self.mouse(WM_MOUSEMOVE, 330, 380);
@@ -1651,6 +1679,7 @@ unsafe fn main_ui() {
         clip_seq: 0,
         undo: vec![],
         pending_drag: None,
+        checkboxes: false,
         hidden: pref.lines().any(|s| s == "hidden"),
         clip: None,
         sweep: None,

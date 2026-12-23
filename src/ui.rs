@@ -561,23 +561,28 @@ impl App {
             }
         }
         d.label(
-            rect(240, 117, right - 476, 42),
+            rect(240, 117, right - 522, 42),
             &self.title(self.t().dir()),
             3,
             ink,
             false,
         );
-        for (i, (a, c)) in [(CopyPath, 0xe71b), (Terminal, 0xe756), (Split, 0xe89f)]
-            .into_iter()
-            .enumerate()
+        for (i, (a, c)) in [
+            (Checkboxes, 0xe73a),
+            (CopyPath, 0xe71b),
+            (Terminal, 0xe756),
+            (Split, 0xe89f),
+        ]
+        .into_iter()
+        .enumerate()
         {
             d.button(
-                rect(right - 222 + i as i32 * 46, 120, 38, 35),
+                rect(right - 268 + i as i32 * 46, 120, 38, 35),
                 a,
                 c,
                 "",
                 true,
-                a == Split && self.space.pane.is_some(),
+                (a == Split && self.space.pane.is_some()) || (a == Checkboxes && self.checkboxes),
             );
         }
         d.button(
@@ -663,7 +668,7 @@ impl App {
                 }
                 d.label(
                     RECT {
-                        left: r.left + if i == 0 { 37 } else { 9 },
+                        left: r.left + if i == 0 && self.checkboxes { 37 } else { 9 },
                         ..r
                     },
                     &format!(
@@ -682,22 +687,25 @@ impl App {
                     false,
                 )
             }
-            let header = rect(238, 226, 32, 33);
-            d.hit(header, ToggleAll);
-            if count > 0 && count < self.rows.len() {
-                d.icon(header, 0xe739, blue);
-                d.fill(rect(249, 242, 10, 2), blue, 0)
-            } else {
-                d.icon(
-                    header,
-                    if count > 0 { 0xe73a } else { 0xe739 },
-                    if count > 0 || self.hover == ToggleAll {
-                        blue
-                    } else {
-                        muted
-                    },
-                );
+            if self.checkboxes {
+                let header = rect(238, 226, 32, 33);
+                d.hit(header, ToggleAll);
+                if count > 0 && count < self.rows.len() {
+                    d.icon(header, 0xe739, blue);
+                    d.fill(rect(249, 242, 10, 2), blue, 0)
+                } else {
+                    d.icon(
+                        header,
+                        if count > 0 { 0xe73a } else { 0xe739 },
+                        if count > 0 || self.hover == ToggleAll {
+                            blue
+                        } else {
+                            muted
+                        },
+                    );
+                }
             }
+            let shift = 32 - self.check_width();
             for (n, &idx) in self
                 .rows
                 .iter()
@@ -714,9 +722,9 @@ impl App {
                 } else if self.hover == Row(n) {
                     d.fill(r, d.soft, 10)
                 }
-                if self.options.icons && self.icons.draw(d.dc, f, 279, y + 10) {
+                if self.options.icons && self.icons.draw(d.dc, f, 279 - shift, y + 10) {
                 } else if f.dir {
-                    d.folder(276, y + 9, 22)
+                    d.folder(276 - shift, y + 9, 22)
                 } else {
                     let (glyph, col) = match f.key.rsplit('.').next().unwrap_or("") {
                         "png" | "jpeg" | "jpg" | "gif" | "bmp" | "webp" => (0xeb9f, 0x32b780),
@@ -728,15 +736,23 @@ impl App {
                         "cs" | "rt" | "js" | "ps1" | "rs" => (0xe943, 0x14adac),
                         _ => (0xe8a5, blue),
                     };
-                    d.icon(rect(269, y, 36, 36), glyph, col)
+                    d.icon(rect(269 - shift, y, 36, 36), glyph, col)
                 }
-                let checked = self.t().selected.contains(&f.path);
-                d.icon(
-                    rect(238, y, 32, 36),
-                    if checked { 0xe73a } else { 0xe739 },
-                    if checked { blue } else { muted },
+                if self.checkboxes {
+                    let checked = self.t().selected.contains(&f.path);
+                    d.icon(
+                        rect(238, y, 32, 36),
+                        if checked { 0xe73a } else { 0xe739 },
+                        if checked { blue } else { muted },
+                    );
+                }
+                d.label(
+                    rect(305 - shift, y, cols[1] - 313 + shift, 36),
+                    &f.name(),
+                    0,
+                    ink,
+                    false,
                 );
-                d.label(rect(305, y, cols[1] - 313, 36), &f.name(), 0, ink, false);
                 d.label(
                     rect(cols[1] + 9, y, 139, 36),
                     &if f.dir { "—".into() } else { size(f.size) },
@@ -827,6 +843,8 @@ impl App {
                 ),
                 Split => l("Dual pane (F6)", "Hai ngăn (F6)"),
                 Terminal => l("Open in Terminal (Ctrl+`)", "Mở trong Terminal (Ctrl+`)"),
+                Checkboxes if self.checkboxes => l("Hide selection checkboxes", "Ẩn ô chọn"),
+                Checkboxes => l("Show selection checkboxes", "Hiện ô chọn"),
                 CopyPath => l(
                     "Copy path (Ctrl+Shift+C)",
                     "Sao chép đường dẫn (Ctrl+Shift+C)",
@@ -1185,6 +1203,8 @@ impl App {
             d.fill(head, if active { d.pale } else { d.soft }, 8);
             if active {
                 d.hit(head, Act::Sort(0));
+            }
+            if active && self.checkboxes {
                 d.hit(rect(x, 226, 32, 33), Act::ToggleAll);
                 d.icon(
                     rect(x, 226, 32, 33),
@@ -1228,23 +1248,24 @@ impl App {
                 if picked || self.hover == act {
                     d.fill(r, if picked { d.pale } else { d.soft }, 8)
                 }
-                if active || picked {
+                if self.checkboxes {
                     d.icon(
                         rect(x, y, 32, 36),
                         if picked { 0xe73a } else { 0xe739 },
                         if picked { d.blue } else { d.muted },
                     )
                 }
-                if !(self.options.icons && self.icons.draw(d.dc, f, x + 38, y + 10)) {
+                let origin = x + self.check_width();
+                if !(self.options.icons && self.icons.draw(d.dc, f, origin + 6, y + 10)) {
                     if f.dir {
-                        d.folder(x + 36, y + 10, 18)
+                        d.folder(origin + 4, y + 10, 18)
                     } else {
-                        d.icon(rect(x + 32, y, 26, 36), 0xe8a5, d.muted)
+                        d.icon(rect(origin, y, 26, 36), 0xe8a5, d.muted)
                     }
                 }
                 let size_col = if !f.dir && w > 324 { 90 } else { 0 };
                 d.label(
-                    rect(x + 62, y, w - 76 - size_col, 36),
+                    rect(origin + 30, y, w - 44 - self.check_width() - size_col, 36),
                     &f.name(),
                     0,
                     d.ink,
