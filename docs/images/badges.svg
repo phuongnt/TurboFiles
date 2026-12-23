@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="506" height="28" viewBox="0 0 506 28" font-family="Segoe UI,Arial,sans-serif" font-size="13" font-weight="600" text-anchor="middle" fill="white">
-  <title>v1.2.0 · Windows x64 · Rust · 875 KiB</title>
-  <rect x="0" width="91" height="28" rx="7" fill="#176045"/><text x="45.5" y="19">v1.2.0</text>
+  <title>v1.4.0 · Windows x64 · Rust · 1,445 KiB</title>
+  <rect x="0" width="91" height="28" rx="7" fill="#176045"/><text x="45.5" y="19">v1.4.0</text>
   <rect x="101" width="148" height="28" rx="7" fill="#1a56bd"/><text x="175" y="19">Windows x64</text>
   <rect x="259" width="96" height="28" rx="7" fill="#963f22"/><text x="307" y="19">Rust</text>
-  <rect x="365" width="141" height="28" rx="7" fill="#384762"/><text x="435.5" y="19">EXE · 875 KiB</text>
+  <rect x="365" width="141" height="28" rx="7" fill="#384762"/><text x="435.5" y="19">EXE · 1,445 KiB</text>
 </svg>

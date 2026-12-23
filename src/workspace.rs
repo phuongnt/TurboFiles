@@ -201,6 +201,7 @@ impl App {
         self.hover = Act::None;
         self.hits.clear();
         drag::clear();
+        self.dev_navigation();
         self.sync();
         self.layout();
         unsafe {

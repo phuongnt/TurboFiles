@@ -176,3 +176,21 @@ pub fn copy_paths(w: HWND, paths: &[PathBuf]) -> io::Result<()> {
     }
     data.send(CF_UNICODETEXT as u32)
 }
+pub fn plain(w: HWND) -> Option<String> {
+    let _guard = Guard::open(w).ok()?;
+    unsafe {
+        let h = GetClipboardData(CF_UNICODETEXT as u32);
+        if h.is_null() {
+            return None;
+        }
+        let n = (GlobalSize(h) / 2).min(1024 * 1024);
+        let p = GlobalLock(h).cast::<u16>();
+        if p.is_null() {
+            return None;
+        }
+        let u = std::slice::from_raw_parts(p, n);
+        let s = String::from_utf16_lossy(&u[..u.iter().position(|c| *c == 0).unwrap_or(n)]);
+        GlobalUnlock(h);
+        Some(s)
+    }
+}

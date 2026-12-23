@@ -1,0 +1,17 @@
+[
+  {
+    "name": "Open in VS Code",
+    "shortcut": "Ctrl+Alt+K",
+    "command": "code \"{folder}\""
+  },
+  {
+    "name": "Rust tests",
+    "shortcut": "Ctrl+Alt+T",
+    "command": "cargo test"
+  },
+  {
+    "name": "Git summary",
+    "shortcut": "Ctrl+Alt+G",
+    "command": "git status --short"
+  }
+]

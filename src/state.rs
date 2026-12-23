@@ -30,7 +30,7 @@ impl Options {
         .join("\n")
     }
 }
-fn write(file: &Path, s: &str) -> io::Result<()> {
+pub fn write(file: &Path, s: &str) -> io::Result<()> {
     fs::create_dir_all(file.parent().unwrap())?;
     let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
     fs::write(&tmp, s)?;
@@ -92,6 +92,11 @@ impl App {
             if self.vi { "vi" } else { "en" },
             if self.hidden { "hidden" } else { "visible" },
             self.options.flags()
+                + if self.dev.is_some() {
+                    "\ndeveloper"
+                } else {
+                    ""
+                }
         );
         if let Err(e) = write(&prefs(), &s) {
             self.error(&e.to_string())
@@ -163,6 +168,26 @@ impl App {
                 self.hidden = !self.hidden;
                 self.load_other();
                 self.filter()
+            }
+            7 => {
+                if self.dev.as_ref().is_some_and(|d| d.working) {
+                    self.error("Wait for the Developer task to finish.");
+                    return;
+                }
+                if self.dev.is_some() {
+                    if self.dev.as_ref().is_some_and(|d| !d.terms.is_empty())
+                        && !self
+                            .confirm("Disable Developer Mode and close the integrated terminals?")
+                    {
+                        return;
+                    }
+                    self.dev = None
+                } else {
+                    self.dev = Some(dev::Dev::new());
+                    self.git_check(true)
+                }
+                self.hits.clear();
+                self.layout()
             }
             _ => return,
         }

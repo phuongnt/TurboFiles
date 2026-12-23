@@ -7,36 +7,82 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/badges.svg" width="506" alt="v1.2.0 · Windows x64 · Rust · 875 KiB">
+  <img src="docs/images/badges.svg" width="506" alt="v1.4.0 · Windows x64 · Rust · 1,445 KiB">
 </p>
 
 <p align="center">
-  <a href="https://github.com/phuongnt/TurboFiles/releases/download/v1.2.0/TurboFiles.exe"><img src="docs/images/download.svg" width="270" alt="Download TurboFiles.exe"></a>
+  <a href="https://github.com/phuongnt/TurboFiles/releases/download/v1.4.0/TurboFiles.exe"><img src="docs/images/download.svg" width="270" alt="Download TurboFiles.exe"></a>
 </p>
 
 **TurboFiles** is a native Windows file manager built with Rust and Win32. Keep a source folder and a destination open in separate tabs, type a few letters to jump to a file, and use installed tools such as TortoiseGit without leaving the file list.
 
-[Release notes and SHA-256](https://github.com/phuongnt/TurboFiles/releases/tag/v1.2.0) · [Keyboard shortcuts](#keyboard-shortcuts) · [Performance](#performance) · [Build from source](#build-from-source)
+[Release notes and SHA-256](https://github.com/phuongnt/TurboFiles/releases/tag/v1.4.0) · [Keyboard shortcuts](#keyboard-shortcuts) · [Performance](#performance) · [Build from source](#build-from-source)
 
 ![TurboFiles in dark mode with two tabs, three pinned folders and two selected folders](docs/images/dark.png)
 
 ## Get started
 
-1. [Download TurboFiles.exe for Windows x64](https://github.com/phuongnt/TurboFiles/releases/download/v1.2.0/TurboFiles.exe). Sign in with a GitHub account that has access to this private repository.
+1. [Download TurboFiles.exe for Windows x64](https://github.com/phuongnt/TurboFiles/releases/download/v1.4.0/TurboFiles.exe). Sign in with a GitHub account that has access to this private repository.
 2. Run the executable directly. No installer, .NET runtime or WSL is required. Windows Explorer stays in place.
 3. Open a folder and click **+** beside **Quick Access** to pin it. Middle-click another folder to open it in a new tab.
 
 English is the first-run default. Use **EN / VI** to switch languages and the moon or sun button to change themes. TurboFiles saves preferences and pins in `%LOCALAPPDATA%\TurboFiles`. It imports earlier Rattle Files settings when the corresponding files are missing. On a normal exit TurboFiles saves tab paths, filters, sort order and scroll positions in `tabs.txt`. Launch without arguments to restore them. Disable this in Settings to clear the saved session.
 
+## Developer Edition
+
+**Developer Mode is off by default.** Open Settings with Ctrl+, and turn on **Developer Mode**. The switch is saved in your local preferences. Turn it off to remove the developer controls, stop scheduling Git checks and close integrated terminals after confirmation. The regular file manager and external terminal shortcut remain available.
+
+![Integrated CMD session in a Git working tree](docs/images/terminal.png)
+
+| [Settings](docs/images/settings.png) | [Command Palette](docs/images/palette.png) |
+| --- | --- |
+| ![Developer Mode switch](docs/images/settings.png) | ![Git commands filtered in the palette](docs/images/palette.png) |
+
+### Command Palette
+
+Press **Ctrl+Shift+P** or click **>_** beside the branch. Type a few letters in order, use ↑ and ↓ to select, Enter to run, and Esc to dismiss. The palette lists shortcuts and prioritizes recent commands. Use Ctrl+Alt+P to pin or unpin tabs in Developer Mode. With Developer Mode off, Ctrl+Shift+P retains its previous pin action.
+
+### Git
+
+Install Git for Windows on PATH. Open a trusted working tree, click the branch for status, or search for **Git** in the palette. Select files to stage or unstage them. Commit uses the full staged index. Pull uses `--ff-only`. Push uses the configured upstream. Review the confirmation before running any of these commands. Use History for the last 150 commits or open a standard github.com origin in your browser. Configure credentials separately. The app disables interactive Git prompts.
+
+[Git screenshot](docs/images/git.png) · The active repository is checked in the background on navigation, refresh and detected changes, with a periodic check about every 12 seconds. Marks include **M** modified, **A** added, **D** deleted, **U** untracked, **!** conflict and **·** ignored. Deleted paths appear in status. Folders summarize changes. TortoiseGit remains available from the Windows Shell menu.
+
+### Integrated terminal
+
+Use **Ctrl + backtick** to open or hide the panel. Start up to eight PowerShell, CMD or Git Bash sessions. Git Bash requires a standard installation. Drag the top handle, use Max to expand, or select Tabs to find sessions in the palette. Follow switches to a session opened for the destination folder or creates one while the panel is visible. It does not send directory changes into a running process.
+
+ConPTY provides Unicode text and ANSI colors. Scroll with the wheel. Drag to select text and press Ctrl+Shift+C to copy the selection or the visible screen. Ctrl+Shift+V pastes. Ctrl+C interrupts a command. Hiding the panel keeps sessions alive. Closing a terminal stops its shell.
+
+### File Compare
+
+Select two files or select one file in each pane. Press **Ctrl+Shift+F**, choose Compare from the palette or right-click two files. Read-only side-by-side comparison supports UTF-8 text up to 4 MiB and 100,000 lines per file. Both columns scroll together. Use ← and → to pan, F3 and Shift+F3 to navigate changes, and Ignore whitespace to recalculate. The palette can also open WinMerge or Beyond Compare 4/5 installed under Program Files.
+
+![Side-by-side changes with inserted and replaced lines](docs/images/compare.png)
+
+### Custom commands
+
+Open **Settings → Custom Commands** to add, edit, delete, import or export commands. Enter `Name | Shortcut | Program arguments`. Leave the middle field empty or choose Ctrl+Alt plus a letter or digit other than P. Use a command name and arguments, without shell pipelines. Run from the palette, a shortcut, or the right-click **TurboFiles Developer Commands** entry. Check the expanded PowerShell command before confirming.
+
+| Variable | Value |
+| --- | --- |
+| `{file}` / `{files}` | First selected path / all paths as individual arguments |
+| `{folder}` / `{repo}` | Current folder / detected Git root |
+| `{name}` / `{ext}` | First filename including extension / extension without dot |
+
+[Custom Commands screenshot](docs/images/custom.png) · [Example JSON](docs/commands.example.json)
+
+Import appends a JSON array with unique names and shortcuts. Export requires a new file path. Commands, recent actions and Follow are stored in `%LOCALAPPDATA%\TurboFiles\developer.json`. Only import commands you trust. Developer tools use English labels in this version.
+
 ## Working with files
 
 - **Jump or filter.** Type `P` in the file list to select the first matching name. Repeat it to cycle through matches, or type `Par` within one second to narrow the prefix. Press Enter to open the selection. Use Ctrl+F to filter the current folder instead.
-- **Select a group.** Use checkboxes, Ctrl+click, Shift+click or drag down the checkbox column. Ctrl+A selects all matching items, including those off screen. Filtering drops selections that no longer match.
+- **Select a group.** Click the button beside Copy Path to show checkboxes, hidden by default. Use checkboxes, Ctrl+click, Shift+click or drag down the checkbox column. Ctrl+A selects all matching items, including those off screen. Filtering drops selections that no longer match.
 - **Move between tabs.** Each tab remembers its folder history, selection, filter and sort order. Copy or cut a selection, switch tabs and paste. The status bar shows the selection count.
 - **Use the Windows Shell.** Right-click a selected group or empty space for the classic Shell menu. Compatible extensions such as TortoiseGit and 7-Zip decide which commands apply. Shift+right-click requests extended verbs. A separate process hosts extensions with your user permissions. Only load trusted extensions.
 - **Review before deletion.** Check the paths and scroll through long selections. Cancel is the default in the TurboFiles confirmation. Some drives and Shell commands can bypass the Recycle Bin. Read any additional Windows prompts.
 
-### New in v1.2.0
+### Tabs and navigation
 
 ![Dual pane showing Showcase and Exports](docs/images/dual.png)
 
@@ -61,14 +107,14 @@ English is the first-run default. Use **EN / VI** to switch languages and the mo
 
 [View a multi-item confirmation](docs/images/selection.png) · [App logo](docs/images/logo.svg)
 
-The screenshots come from the v1.2.0 executable’s built-in renderer using sample folders. The captures show the client area without the Windows title bar.
+The screenshots come from the v1.4.0 executable’s built-in renderer using sample folders. The captures show the client area without the Windows title bar.
 
 ## Keyboard shortcuts
 
 | Keys | Action |
 | --- | --- |
 | F6 / Tab | Toggle dual pane / switch the focused pane |
-| Ctrl+Shift+D / Ctrl+Shift+P | Duplicate / pin or unpin the active tab |
+| Ctrl+Shift+D / Ctrl+Shift+P (default) | Duplicate / pin or unpin the active tab |
 | Ctrl+Shift+C | Copy paths as text |
 | Ctrl + backtick | Open a terminal |
 | Ctrl+T / Ctrl+W | Open a tab / close the current tab or last window |
@@ -89,23 +135,24 @@ File shortcuts apply when the list has focus. In a text field, Ctrl+A selects te
 
 ## Performance
 
-![TurboFiles v1.1.0 and v1.2.0 benchmark comparison](docs/images/benchmark.png)
+![Three configurations on the same PC](docs/images/benchmark.png)
 
-| Single pane | v1.1.0 | v1.2.0 | Reduction |
+| Single pane | v1.2.0 | v1.4.0 default | v1.4.0 Developer |
 | --- | ---: | ---: | ---: |
-| System32, 5,127 visible entries | 9.47 ms | 8.87 ms | 6.3% |
-| 50,000 empty text files | 51.44 ms | 41.52 ms | 19.3% |
-| Idle working set with 50,000 files | 29.43 MiB | 26.06 MiB | 11.5% |
+| System32, 5,127 items | 7.74 ms | 7.47 ms | 7.55 ms |
+| 50,000 empty text files | 33.98 ms | 33.63 ms | 33.74 ms |
+| Working set, System32 | 16.75 MiB | 16.90 MiB | 16.95 MiB |
+| Working set, 50,000 files | 26.65 MiB | 26.53 MiB | 25.96 MiB |
 
-![TurboFiles displaying a directory with 50,000 files](docs/images/large.png)
+![50,000 files in the default view](docs/images/large.png)
 
 [Raw timings](docs/benchmark.csv) · [Idle samples](docs/idle.csv)
 
-Measured on Windows x64, Intel Core i3-10105. Each result is the median of 40 runs across four launches per version, alternating launch order. Iteration zero is excluded from each launch. The timer covers directory enumeration, sorting, filtering and painting visible rows to a 1160 × 660 offscreen buffer. It excludes startup, screen presentation and opening file contents. The System32 baseline uses the original v1.1.0 executable. For the 50,000-file test, v1.1.0 was rebuilt from 5a1be24 with only the benchmark directory changed to read TF_BENCH_DIR.
+We reran both release executables on the same Windows x64 PC with an Intel Core i3-10105. Each median covers 60 measured iterations per configuration across six launches in balanced order. Iteration zero of each launch is a warm-up. Timings cover scanning, sorting, filtering and drawing visible rows to a 1160 × 660 offscreen buffer. They exclude startup, display latency and reading file contents. Neither test folder was a Git repository. The terminal was closed. The developer timing measures the enabled UI, excluding Git background work.
 
-For idle measurements both release executables ran with the same folder, a four-second settling period and a twelve-second observation interval. Neither process registered additional CPU time at the counter’s resolution. This does not establish zero CPU use. RAM is a single working set sample per case. Results depend on machine load and filesystem cache.
+RAM is one working set sample per configuration after four seconds to settle and 15 seconds idle. The process CPU counter recorded no additional ticks in those windows, including a separate small Git folder sample. This measurement excludes child processes and cannot establish zero CPU use. Small differences can reflect caching and system load.
 
-Run `TurboFiles.exe --bench` in an empty scratch directory. It replaces `rust.csv`, `light.bmp` and `dark.bmp`. Set `$env:TF_BENCH_DIR` to the absolute path of a test folder to override System32. Add `--large-preview` to capture it, `--dual-preview` for a sample folder containing Exports or `--notice-preview` for the delete confirmation.
+Run `TurboFiles.exe --bench` in a scratch directory. It replaces `rust.csv`, `light.bmp` and `dark.bmp`. Set `$env:TF_BENCH_DIR` to an absolute path to override System32. Use `--large-preview` to capture the test folder. With Developer Mode enabled, use `--palette-preview`, `--terminal-preview`, `--custom-preview` or `--compare-preview` with sample files named before.rs and after.rs.
 
 ## Build from source
 
@@ -118,7 +165,7 @@ cargo build --release --locked
 .\target\release\TurboFiles.exe
 ```
 
-To run the extra Shell tests, use `cargo test --release --locked -- --include-ignored`. These tests load installed extensions and briefly open and dismiss native menus. They also recycle and restore a temporary test file.
+The optional tests also exercise ConPTY, PowerShell and Git against a temporary local remote. To run the extra Shell tests, use `cargo test --release --locked -- --include-ignored`. These tests load installed extensions and briefly open and dismiss native menus. They also recycle and restore a temporary test file.
 
 ## Current limits
 

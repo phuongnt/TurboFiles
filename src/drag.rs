@@ -17,7 +17,8 @@ pub fn clear() {
     TARGETS.with(|v| v.borrow_mut().clear())
 }
 pub fn targets(app: &App, hits: &[(RECT, Act)]) {
-    if app.busy
+    if app.overlay()
+        || app.busy
         || app.dialog.is_some()
         || app.notice.is_some()
         || app.settings
@@ -32,7 +33,7 @@ pub fn targets(app: &App, hits: &[(RECT, Act)]) {
             left: 238,
             top: 260,
             right: app.width - 32,
-            bottom: app.height - 40,
+            bottom: app.height - 40 - app.panel(),
         },
         app.t().dir().to_owned(),
     )];

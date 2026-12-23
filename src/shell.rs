@@ -259,6 +259,7 @@ pub struct Request {
     pt: POINT,
     vi: bool,
     shift: bool,
+    developer: bool,
     paste: bool,
 }
 impl Request {
@@ -269,13 +270,18 @@ impl Request {
             pt,
             vi: app.vi,
             shift: unsafe { GetKeyState(VK_SHIFT as i32) < 0 },
+            developer: app.dev.is_some(),
             paste: app.clip.is_some() && !app.busy,
         }
     }
     fn encode(&self) -> Vec<u8> {
         let mut buf = self.pt.x.to_le_bytes().to_vec();
         buf.extend(self.pt.y.to_le_bytes());
-        buf.extend([self.vi as u8, self.shift as u8, self.paste as u8]);
+        buf.extend([
+            self.vi as u8,
+            self.shift as u8,
+            self.paste as u8 | ((self.developer as u8) << 1),
+        ]);
         for path in std::iter::once(&self.dir).chain(&self.paths) {
             let s = wide(path);
             buf.extend((s.len() as u32).to_le_bytes());
@@ -331,7 +337,8 @@ impl Request {
             paths,
             vi: flags[0] != 0,
             shift: flags[1] != 0,
-            paste: flags[2] != 0,
+            developer: flags[2] & 2 != 0,
+            paste: flags[2] & 1 != 0,
         })
     }
     fn send(&self) -> io::Result<i32> {
@@ -417,6 +424,12 @@ impl Request {
                         "Pin to TurboFiles Quick Access",
                         "Ghim vào Truy cập nhanh của TurboFiles",
                     ));
+                }
+            }
+            if self.developer {
+                extra.push((14, "TurboFiles Developer Commands…", "Lệnh Developer…"));
+                if self.paths.len() == 2 {
+                    extra.push((15, "Compare files", "So sánh tệp"))
                 }
             }
             if !extra.is_empty() {
@@ -538,6 +551,11 @@ impl App {
         let same =
             generation == self.generation && self.t().dir() == req.dir && self.dialog.is_none();
         match code {
+            14 | 15 if same && self.dev.is_some() => self.dev_action(if code == 14 {
+                dev::Tool::Palette
+            } else {
+                dev::Tool::Compare
+            }),
             CANCEL => (),
             COPY | CUT if !self.busy && !req.paths.is_empty() => {
                 self.clip = Some((req.paths, code == CUT));
@@ -629,6 +647,7 @@ fn installed_menus() {
                 paths: list.iter().map(|s| dir.join(s)).collect(),
                 shift: false,
                 vi: false,
+                developer: false,
                 paste: true,
                 pt: POINT::default(),
             };
@@ -651,6 +670,7 @@ fn selection_transport() {
         pt: POINT { x: -455, y: 385 },
         vi: true,
         shift: true,
+        developer: false,
         paste: true,
     };
     let bytes = req.encode();

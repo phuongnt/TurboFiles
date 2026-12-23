@@ -1,12 +1,17 @@
 #![windows_subsystem = "windows"]
 mod clipboard;
+mod commands;
+mod compare;
+mod dev;
 mod drag;
+mod git;
 mod icons;
 mod model;
 mod quick;
 mod selection;
 mod shell;
 mod state;
+mod term;
 mod typeahead;
 mod ui;
 mod undo;
@@ -180,6 +185,7 @@ unsafe extern "system" fn proc(w: HWND, msg: u32, a: WPARAM, b: LPARAM) -> LRESU
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Act {
+    Developer(usize),
     Split,
     Other,
     OtherRow(usize),
@@ -227,6 +233,7 @@ enum Act {
     Scroll,
 }
 enum Event {
+    Developer(Box<dev::ResultMsg>),
     Other(u64, Box<workspace::Pane>),
     Disks(Vec<(PathBuf, u64, u64)>),
     Undone(Vec<undo::Undo>, Option<String>),
@@ -238,6 +245,7 @@ enum Event {
     Done(undo::Outcome),
 }
 struct App {
+    dev: Option<Box<dev::Dev>>,
     space: workspace::Workspace,
     w: HWND,
     edits: [HWND; 3],
@@ -340,6 +348,7 @@ impl App {
         }
     }
     fn start(&mut self) {
+        self.dev_navigation();
         self.typeahead.clear();
         self.address = false;
         self.loading = true;
@@ -404,6 +413,7 @@ impl App {
     fn complete(&mut self) {
         while let Ok(e) = self.rx.try_recv() {
             match e {
+                Event::Developer(msg) => self.result(*msg),
                 Event::Other(epoch, p) => self.receive_other(epoch, *p),
                 Event::Disks(v) => {
                     self.space.disk_pending = false;
@@ -432,6 +442,9 @@ impl App {
                 }
                 Event::Updated(id, col, rev, result) if id == self.generation => {
                     self.refreshing = false;
+                    if let Some(d) = &mut self.dev {
+                        d.changed = true
+                    }
                     if self.sweep.is_some() || self.pending_drag.is_some() {
                         self.start();
                         continue;
@@ -561,6 +574,15 @@ impl App {
         }
     }
     fn quit(&mut self) {
+        if self.dev.as_ref().is_some_and(|d| d.working) {
+            self.error("Wait for the Developer task to finish.");
+            return;
+        }
+        if self.dev.as_ref().is_some_and(|d| !d.terms.is_empty())
+            && !self.confirm("Close all integrated terminal sessions?")
+        {
+            return;
+        }
         if self.busy {
             self.error(self.l(
                 "Wait for the operation to finish.",
@@ -749,6 +771,15 @@ impl App {
         unsafe {
             SetFocus(self.w);
         }
+        if let Developer(i) = a {
+            if let Some(op) = self.dev.as_ref().and_then(|d| d.targets.get(i)).copied() {
+                self.dev_action(op)
+            }
+            return;
+        }
+        if let Some(d) = &mut self.dev {
+            d.focus = false;
+        }
         if self.address && a != Path {
             self.address = false;
             self.layout()
@@ -776,6 +807,7 @@ impl App {
                 }
                 self.copy_text(&paths)
             }
+            Terminal if self.dev.is_some() => self.dev_action(dev::Tool::Show),
             Terminal => {
                 let dir = self.t().dir().to_owned();
                 self.terminal(&dir)
@@ -832,6 +864,7 @@ impl App {
                 }
             }
             Refresh => {
+                self.git_check(true);
                 self.start();
                 self.load_other();
                 self.disks()
@@ -911,6 +944,9 @@ impl App {
         self.shortcut(k, ctrl, shift)
     }
     fn shortcut(&mut self, k: usize, ctrl: bool, shift: bool) -> bool {
+        if let Some(handled) = self.dev_keys(k, ctrl, shift) {
+            return handled;
+        }
         let focus = unsafe { GetFocus() };
         if ctrl || matches!(k, 33..=40) {
             self.typeahead.clear()
@@ -1030,6 +1066,24 @@ impl App {
         }
     }
     fn mouse(&mut self, msg: u32, x: i32, y: i32) {
+        if self.dev.is_some() && self.term_mouse(msg, x, y) {
+            return;
+        }
+        if self.dev.as_ref().is_some_and(|d| d.resizing) {
+            if msg == WM_LBUTTONUP || unsafe { GetCapture() } != self.w {
+                self.dev.as_mut().unwrap().resizing = false;
+                unsafe {
+                    ReleaseCapture();
+                }
+            } else if msg == WM_MOUSEMOVE {
+                self.dev.as_mut().unwrap().height =
+                    (self.height - 41 - y).clamp(130, (self.height - 340).max(130));
+                self.layout();
+                self.repaint()
+            }
+            return;
+        }
+
         if msg != WM_MOUSEMOVE {
             self.typeahead.clear()
         }
@@ -1039,6 +1093,34 @@ impl App {
             .rev()
             .find(|(r, _)| x >= r.left && x < r.right && y >= r.top && y < r.bottom)
             .map_or(Act::None, |h| h.1);
+        if self.overlay() && self.dialog.is_none() {
+            if msg == WM_LBUTTONDOWN {
+                if matches!(a, Act::Developer(_)) {
+                    self.action(a)
+                } else {
+                    unsafe {
+                        SetFocus(self.edits[2]);
+                    }
+                }
+            }
+            if msg == WM_MOUSEMOVE && a != self.hover {
+                self.hover = a;
+                self.repaint()
+            }
+            return;
+        }
+        if msg == WM_LBUTTONDOWN && !matches!(a, Act::Developer(_)) {
+            if let Some(d) = &mut self.dev {
+                d.focus = false
+            }
+        }
+        if self.panel() > 0
+            && x >= 238
+            && y >= self.height - 41 - self.panel()
+            && msg == WM_RBUTTONUP
+        {
+            return;
+        }
         if let Some((i, start)) = self.space.tab_drag {
             if msg == WM_LBUTTONUP {
                 self.space.tab_drag = None;
@@ -1127,7 +1209,7 @@ impl App {
                 SetCapture(self.w);
             }
             let max = self.rows.len().saturating_sub(self.capacity());
-            let h = (self.height - 302).max(1);
+            let h = (self.height - self.panel().min(self.height - 338) - 302).max(1);
             let thumb = (h as usize * self.capacity() / self.rows.len().max(1)).max(26) as i32;
             self.tm().top = ((y - 260 - thumb / 2).max(0) as usize * max
                 / (h - thumb).max(1) as usize)
@@ -1271,7 +1353,11 @@ impl App {
         SetTimer(self.w, 42, 50, None);
         let mut m = MSG::default();
         while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
-            if m.message == WM_XBUTTONUP && !self.settings && self.dialog.is_none() {
+            if !self.overlay()
+                && m.message == WM_XBUTTONUP
+                && !self.settings
+                && self.dialog.is_none()
+            {
                 self.action(if (m.wParam >> 16) == 1 {
                     Act::Back
                 } else {
@@ -1279,13 +1365,21 @@ impl App {
                 });
                 continue;
             }
-            if m.message == WM_KEYDOWN && self.key(m.wParam) {
+            if (m.message == WM_KEYDOWN
+                || (m.message == WM_SYSKEYDOWN
+                    && self.dev.is_some()
+                    && GetKeyState(VK_CONTROL as i32) < 0))
+                && self.key(m.wParam)
+            {
                 continue;
             }
             if m.message == WM_MOUSEWHEEL && self.dialog.is_none() && !self.settings {
                 let delta = -((m.wParam >> 16) as i16 as i32).signum() * 3;
                 let mut p = m.pt;
                 ScreenToClient(self.w, &mut p);
+                if self.dev_wheel(p, delta) {
+                    continue;
+                }
                 if p.x < 214 {
                     self.offset = self
                         .offset
@@ -1308,7 +1402,20 @@ impl App {
             }
             if m.hwnd == self.w {
                 match m.message {
+                    term::REDRAW => {
+                        if self.panel() > 0 {
+                            self.repaint()
+                        }
+                        continue;
+                    }
                     WM_CHAR => {
+                        if self.dialog.is_none()
+                            && !self.settings
+                            && GetFocus() == self.w
+                            && self.terminal_char(m.wParam as u16)
+                        {
+                            continue;
+                        }
                         if GetFocus() == self.w
                             && GetKeyState(VK_CONTROL as i32) >= 0
                             && GetKeyState(VK_MENU as i32) >= 0
@@ -1350,6 +1457,9 @@ impl App {
                             self.repaint()
                         }
                         self.refresh_changes();
+                        if !self.settings && !self.loading {
+                            self.git_check(false)
+                        }
                         continue;
                     }
                     #[cfg(test)]
@@ -1530,6 +1640,18 @@ impl App {
                             }
                             _ => {
                                 assert_eq!(self.tabs.len(), 1);
+                                assert!(self.dev.is_none());
+                                self.option(7);
+                                assert!(self.dev.is_some());
+                                self.shortcut(80, true, true);
+                                assert!(self.overlay());
+                                set(self.edits[2], "git hist");
+                                self.dev_filter();
+                                assert!(self.dev.as_ref().unwrap().rows[0].op == dev::Tool::Log);
+                                self.shortcut(27, false, false);
+                                assert!(!self.overlay());
+                                self.option(7);
+                                assert!(self.dev.is_none());
                                 self.quit();
                             }
                         }
@@ -1558,6 +1680,9 @@ impl App {
                         continue;
                     }
                     EDIT => {
+                        if m.wParam == 3 && self.overlay() {
+                            self.dev_filter();
+                        }
                         if m.wParam == 2 {
                             let s = text(self.edits[1]);
                             if s != self.t().query {
@@ -1651,6 +1776,7 @@ unsafe fn main_ui() {
         .and_then(|p| std::path::absolute(p).ok())
         .unwrap_or_else(home);
     let mut app = App {
+        dev: (!cfg!(test) && pref.lines().any(|l| l == "developer")).then(dev::Dev::new),
         space: Default::default(),
         w,
         edits,

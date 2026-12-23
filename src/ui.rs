@@ -1,4 +1,5 @@
 use super::*;
+mod developer;
 mod notice;
 pub use notice::Notice;
 pub unsafe fn fonts() -> [HFONT; 6] {
@@ -46,6 +47,7 @@ fn rgb(c: u32) -> u32 {
     c.swap_bytes() >> 8
 }
 struct Draw {
+    tools: Vec<dev::Tool>,
     dc: HDC,
     f: [HFONT; 6],
     bg: u32,
@@ -163,7 +165,7 @@ impl App {
         (self.pins.len() + fixed + 1 + usize::from(!self.pins.is_empty())).saturating_sub(visible)
     }
     pub fn capacity(&self) -> usize {
-        ((self.height - 302) / 36).max(1) as usize
+        ((self.height - self.panel() - 302) / 36).max(1) as usize
     }
     fn fields(&self) -> [RECT; 2] {
         let right = self.width - 24;
@@ -179,11 +181,17 @@ impl App {
             GetClientRect(self.w, &mut r);
             self.width = r.right.max(900);
             self.height = r.bottom.max(430);
+            self.resize_term();
+            let overlay = self.overlay();
             let [a, b] = self.fields();
             for (i, r) in [
                 a,
                 b,
-                rect(self.width / 2 - 196, self.height / 2 - 18, 392, 34),
+                if overlay {
+                    rect(self.width / 2 - 350, 159, 700, 37)
+                } else {
+                    rect(self.width / 2 - 196, self.height / 2 - 18, 392, 34)
+                },
             ]
             .iter()
             .enumerate()
@@ -202,7 +210,11 @@ impl App {
                     if !self.settings
                         && (i != 0 || self.address || !self.options.crumbs)
                         && self.notice.is_none()
-                        && (i == 2) == self.dialog.is_some()
+                        && if overlay {
+                            i == 2 && self.dev.as_ref().is_some_and(|d| d.mode.is_some())
+                        } else {
+                            (i == 2) == self.dialog.is_some()
+                        }
                     {
                         SW_SHOW
                     } else {
@@ -233,6 +245,7 @@ impl App {
             ]
         };
         let mut d = Draw {
+            tools: vec![],
             dc,
             f: self.fonts,
             bg,
@@ -246,6 +259,10 @@ impl App {
             hits: Vec::with_capacity(70),
         };
         self.draw(&mut d);
+        self.developer_draw(&mut d);
+        if let Some(dev) = &mut self.dev {
+            dev.targets = std::mem::take(&mut d.tools);
+        }
         if let Some(n) = &self.notice {
             n.draw(self, &mut d)
         }
@@ -561,7 +578,12 @@ impl App {
             }
         }
         d.label(
-            rect(240, 117, right - 522, 42),
+            rect(
+                240,
+                117,
+                right - if self.dev.is_some() { 738 } else { 522 },
+                42,
+            ),
             &self.title(self.t().dir()),
             3,
             ink,
@@ -747,7 +769,12 @@ impl App {
                     );
                 }
                 d.label(
-                    rect(305 - shift, y, cols[1] - 313 + shift, 36),
+                    rect(
+                        305 - shift,
+                        y,
+                        cols[1] - 313 + shift - self.mark(d, f, cols[1], y),
+                        36,
+                    ),
                     &f.name(),
                     0,
                     ink,
@@ -770,7 +797,7 @@ impl App {
             }
             let cap = self.capacity();
             if self.rows.len() > cap {
-                let len = (h - 302) as usize;
+                let len = (h - self.panel() - 302).max(36) as usize;
                 let thumb = (len * cap / self.rows.len()).max(26);
                 let y = 260 + (len - thumb) * self.t().top / (self.rows.len() - cap);
                 d.hit(rect(right - 12, 260, 16, len as _), Scroll);
@@ -837,6 +864,13 @@ impl App {
                 _ => Option::None,
             };
             let hint = match self.hover {
+                Developer(i)
+                    if self.dev.as_ref().and_then(|v| v.targets.get(i))
+                        == Some(&dev::Tool::Palette) =>
+                {
+                    "Command Palette (Ctrl+Shift+P)"
+                }
+                Terminal if self.dev.is_some() => "Integrated Terminal (Ctrl+`)",
                 Side(i) if self.side.get(i).is_some_and(|s| s.1 == "Drive") => l(
                     "Available space • bar shows usage",
                     "Dung lượng trống • thanh hiển thị mức sử dụng",
@@ -982,6 +1016,29 @@ impl App {
                 thread::sleep(std::time::Duration::from_millis(10));
             }
         }
+        if self.dev.is_some() {
+            self.tm().clear_selection();
+            let dir = self.t().dir().to_owned();
+            let dev = self.dev.as_mut().unwrap();
+            dev.dir = dir.clone();
+            dev.repo = git::inspect(&dir).unwrap_or_default();
+            let preview = |arg: &str| std::env::args_os().any(|a| a == arg);
+
+            if preview("--compare-preview") {
+                dev.view =
+                    compare::View::load([dir.join("before.rs"), dir.join("after.rs")], false).ok();
+            }
+            if preview("--custom-preview") {
+                self.input(dev::Mode::Manage, "");
+            }
+            if preview("--palette-preview") {
+                self.input(dev::Mode::Palette, "git");
+            }
+            if preview("--terminal-preview") {
+                self.dev_action(dev::Tool::Shell(1));
+                thread::sleep(std::time::Duration::from_millis(600));
+            }
+        }
         for b in [false, true] {
             self.dark = b;
             self.vi = !b;
@@ -1120,7 +1177,15 @@ impl App {
             d.ink,
             false,
         );
-        let rh = ((self.height - 134) / 7).clamp(42, 68);
+        if self.dev.is_some() {
+            d.link(
+                rect(x + w - 210, 65, 210, 36),
+                dev::Tool::Manage,
+                l("Custom Commands", "Lệnh tùy chỉnh"),
+                true,
+            )
+        }
+        let rh = ((self.height - 124) / 8).clamp(38, 68);
         for (i, (label, icon, on)) in [
             (l("Dark mode", "Giao diện tối"), 0xe708, self.dark),
             (l("Language", "Ngôn ngữ"), 0xe774, self.vi),
@@ -1145,6 +1210,11 @@ impl App {
                 self.options.crumbs,
             ),
             (l("Show hidden items", "Hiện mục ẩn"), 0xe7b3, self.hidden),
+            (
+                l("Developer Mode", "Chế độ lập trình viên"),
+                0xe756,
+                self.dev.is_some(),
+            ),
         ]
         .into_iter()
         .enumerate()
@@ -1195,7 +1265,7 @@ impl App {
             let x = if right { mid + 6 } else { 238 };
             let end = if right { self.width - 24 } else { mid - 6 };
             let w = end - x;
-            let h = self.height - 302;
+            let h = (self.height - self.panel() - 302).max(36);
             let head = rect(x, 226, w, 33);
             if !active {
                 d.hit(rect(x, 226, w, h + 34), Act::Other)
@@ -1264,8 +1334,14 @@ impl App {
                     }
                 }
                 let size_col = if !f.dir && w > 324 { 90 } else { 0 };
+                let mark = self.mark(d, f, end - size_col - 9, y);
                 d.label(
-                    rect(origin + 30, y, w - 44 - self.check_width() - size_col, 36),
+                    rect(
+                        origin + 30,
+                        y,
+                        w - 44 - self.check_width() - size_col - mark,
+                        36,
+                    ),
                     &f.name(),
                     0,
                     d.ink,

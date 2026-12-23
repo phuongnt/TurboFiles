@@ -7,36 +7,82 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/badges.svg" width="506" alt="v1.2.0 · Windows x64 · Rust · 875 KiB">
+  <img src="docs/images/badges.svg" width="506" alt="v1.4.0 · Windows x64 · Rust · 1,445 KiB">
 </p>
 
 <p align="center">
-  <a href="https://github.com/phuongnt/TurboFiles/releases/download/v1.2.0/TurboFiles.exe"><img src="docs/images/download.svg" width="270" alt="Tải TurboFiles.exe"></a>
+  <a href="https://github.com/phuongnt/TurboFiles/releases/download/v1.4.0/TurboFiles.exe"><img src="docs/images/download.svg" width="270" alt="Tải TurboFiles.exe"></a>
 </p>
 
 **TurboFiles** là trình quản lý tệp cho Windows viết bằng Rust và Win32. Bạn có thể mở thư mục nguồn và đích trong hai thẻ, gõ vài chữ để chọn nhanh tệp và dùng TortoiseGit ngay trong danh sách.
 
-[Thông tin phát hành và SHA-256](https://github.com/phuongnt/TurboFiles/releases/tag/v1.2.0) · [Phím tắt](#phím-tắt) · [Hiệu năng](#hiệu-năng) · [Biên dịch](#biên-dịch)
+[Thông tin phát hành và SHA-256](https://github.com/phuongnt/TurboFiles/releases/tag/v1.4.0) · [Phím tắt](#phím-tắt) · [Hiệu năng](#hiệu-năng) · [Biên dịch](#biên-dịch)
 
 ![TurboFiles ở chế độ sáng với hai thẻ, ba thư mục ghim và hai mục đang chọn](docs/images/light.png)
 
 ## Bắt đầu
 
-1. [Tải TurboFiles.exe cho Windows x64](https://github.com/phuongnt/TurboFiles/releases/download/v1.2.0/TurboFiles.exe). Đăng nhập bằng tài khoản GitHub có quyền truy cập kho riêng tư này.
+1. [Tải TurboFiles.exe cho Windows x64](https://github.com/phuongnt/TurboFiles/releases/download/v1.4.0/TurboFiles.exe). Đăng nhập bằng tài khoản GitHub có quyền truy cập kho riêng tư này.
 2. Mở trực tiếp tệp EXE. Ứng dụng không cần cài đặt, .NET hay WSL và giữ nguyên Windows Explorer.
 3. Mở một thư mục và nhấn **+** cạnh **Truy cập nhanh** để ghim. Nhấp chuột giữa vào thư mục khác để mở trong thẻ mới.
 
 Tiếng Anh là ngôn ngữ mặc định lần đầu. Dùng **EN / VI** để đổi ngôn ngữ và nút mặt trăng hoặc mặt trời để đổi giao diện. Các tùy chọn và thư mục ghim được lưu tại `%LOCALAPPDATA%\TurboFiles`. Nếu thiếu tệp cấu hình tương ứng, ứng dụng sẽ nhập thiết lập cũ từ Rattle Files. Khi thoát bình thường, TurboFiles lưu đường dẫn, bộ lọc, thứ tự sắp xếp và vị trí cuộn của từng thẻ vào `tabs.txt`. Mở ứng dụng không kèm tham số để khôi phục. Tắt tùy chọn này trong Cài đặt để xóa phiên đã lưu.
 
+## Developer Edition
+
+**Developer Mode mặc định tắt.** Nhấn Ctrl+, để mở Cài đặt và bật **Chế độ lập trình viên**. Ứng dụng lưu lựa chọn trên máy. Khi tắt, ứng dụng ẩn các công cụ lập trình, ngừng lên lịch kiểm tra Git và hỏi xác nhận trước khi đóng các terminal đang mở.
+
+![CMD tích hợp trong thư mục Git](docs/images/terminal.png)
+
+| [Cài đặt](docs/images/settings.png) | [Command Palette](docs/images/palette.png) |
+| --- | --- |
+| ![Công tắc Developer Mode](docs/images/settings.png) | ![Lọc các lệnh Git](docs/images/palette.png) |
+
+### Command Palette
+
+Nhấn **Ctrl+Shift+P** hoặc bấm **>_** cạnh tên nhánh. Gõ một số ký tự theo thứ tự, dùng ↑ và ↓ để chọn, Enter để chạy và Esc để đóng. Danh sách hiển thị phím tắt và ưu tiên lệnh gần đây. Khi bật Developer Mode, dùng Ctrl+Alt+P để ghim thẻ. Khi tắt, Ctrl+Shift+P vẫn ghim thẻ như trước.
+
+### Git
+
+Cài Git for Windows và thêm vào PATH. Mở dự án tin cậy, bấm tên nhánh để xem trạng thái hoặc tìm Git trong bảng lệnh. Chọn tệp để stage hoặc unstage. Commit áp dụng cho toàn bộ nội dung đã stage. Pull chỉ cho phép fast-forward. Push dùng upstream đã cấu hình. Kiểm tra hộp thoại xác nhận trước khi thực hiện. History hiển thị 150 commit gần nhất. Có thể mở origin chuẩn của github.com trên trình duyệt. Cần cấu hình xác thực Git trước vì ứng dụng tắt lời nhắc tương tác.
+
+[Ảnh Git](docs/images/git.png) · Ứng dụng kiểm tra Git ở luồng nền khi chuyển thư mục, làm mới, phát hiện thay đổi và định kỳ khoảng 12 giây. **M** đã sửa, **A** đã thêm, **D** đã xóa, **U** chưa theo dõi, **!** xung đột, **·** bị bỏ qua. Xem đường dẫn đã xóa trong Status. Thư mục tổng hợp thay đổi bên trong. Menu Shell vẫn hỗ trợ TortoiseGit.
+
+### Terminal tích hợp
+
+Nhấn **Ctrl + phím dấu huyền** để mở hoặc ẩn. Tạo tối đa tám phiên PowerShell, CMD hoặc Git Bash cài ở vị trí chuẩn. Kéo cạnh trên để đổi chiều cao, bấm Max để phóng lớn, Tabs để tìm phiên. Khi bảng đang hiện, Follow chuyển sang phiên đã mở cho thư mục đích hoặc tạo phiên mới. Ứng dụng không gửi lệnh đổi thư mục vào tiến trình đang chạy.
+
+ConPTY hỗ trợ Unicode và màu ANSI. Cuộn bằng chuột, kéo chọn văn bản, dùng Ctrl+Shift+C để sao chép vùng chọn hoặc màn hình hiện tại. Ctrl+Shift+V để dán. Ctrl+C ngắt lệnh. Ẩn bảng vẫn giữ phiên. Đóng thẻ terminal sẽ dừng shell.
+
+### So sánh tệp
+
+Chọn hai tệp hoặc mỗi ngăn một tệp. Nhấn **Ctrl+Shift+F**, chọn Compare trong bảng lệnh hoặc nhấp phải vào hai tệp. Giao diện chỉ đọc hỗ trợ văn bản UTF-8 tối đa 4 MiB và 100.000 dòng mỗi tệp. Hai bên cuộn đồng bộ. Dùng ← và → để cuộn ngang, F3 và Shift+F3 để chuyển giữa các thay đổi, Ignore whitespace để bỏ qua khoảng trắng. Có thể mở WinMerge và Beyond Compare 4/5 khi cài trong Program Files.
+
+![So sánh hai tệp mã nguồn](docs/images/compare.png)
+
+### Lệnh tùy chỉnh
+
+Vào **Cài đặt → Lệnh tùy chỉnh** để thêm, sửa, xóa, nhập hoặc xuất. Nhập theo mẫu `Tên | Phím tắt | Chương trình và tham số`. Có thể bỏ trống phím tắt hoặc dùng Ctrl+Alt và một chữ cái hoặc chữ số, trừ P. Không dùng chuỗi lệnh nối bằng pipe. Mở qua bảng lệnh, phím tắt hoặc mục Lệnh Developer trong menu chuột phải. Kiểm tra lệnh PowerShell trước khi xác nhận.
+
+| Biến | Giá trị |
+| --- | --- |
+| `{file}` / `{files}` | Đường dẫn đầu tiên / từng đường dẫn đã chọn dưới dạng tham số riêng |
+| `{folder}` / `{repo}` | Thư mục hiện tại / gốc Git |
+| `{name}` / `{ext}` | Tên tệp gồm phần mở rộng / phần mở rộng không có dấu chấm |
+
+[Ảnh quản lý lệnh](docs/images/custom.png) · [JSON mẫu](docs/commands.example.json)
+
+Nhập JSON sẽ bổ sung lệnh có tên và phím tắt duy nhất. Xuất JSON cần đường dẫn tệp mới. Lệnh, lịch sử gần đây và Follow được lưu trong `%LOCALAPPDATA%\TurboFiles\developer.json`. Chỉ nhập lệnh tin cậy. Các công cụ Developer hiện dùng nhãn tiếng Anh.
+
 ## Thao tác với tệp
 
 - **Chọn nhanh hoặc lọc tên.** Khi danh sách có tiêu điểm, nhấn `P` để chọn tên bắt đầu bằng P. Nhấn tiếp để chuyển qua các mục phù hợp hoặc gõ nhanh `Par` để tìm Partner. Sau một giây ngừng gõ, ứng dụng bắt đầu lượt tìm mới. Nhấn Enter để mở hoặc Ctrl+F để lọc thư mục hiện tại.
-- **Chọn nhiều mục.** Dùng ô chọn, Ctrl+nhấp, Shift+nhấp hoặc kéo chuột dọc cột ô chọn. Ctrl+A chọn tất cả mục khớp bộ lọc, kể cả mục ngoài màn hình. Những mục không còn khớp sẽ được bỏ chọn.
+- **Chọn nhiều mục.** Bấm nút cạnh Sao chép đường dẫn để hiện ô chọn mặc định ẩn. Dùng ô chọn, Ctrl+nhấp, Shift+nhấp hoặc kéo chuột dọc cột ô chọn. Ctrl+A chọn tất cả mục khớp bộ lọc, kể cả mục ngoài màn hình. Những mục không còn khớp sẽ được bỏ chọn.
 - **Thao tác giữa các thẻ.** Mỗi thẻ có lịch sử, lựa chọn, bộ lọc và thứ tự sắp xếp riêng. Sao chép hoặc cắt một nhóm, chuyển thẻ rồi dán. Thanh trạng thái hiển thị số lượng đã chọn.
 - **Mở menu Windows.** Nhấp phải vào nhóm đã chọn hoặc vùng trống để hiện menu Shell cổ điển. TortoiseGit, 7-Zip và các tiện ích tương thích tự quyết định lệnh nào phù hợp. Shift+nhấp phải để xem lệnh mở rộng. Tiện ích chạy trong tiến trình riêng với quyền người dùng của bạn. Chỉ sử dụng tiện ích đáng tin cậy.
 - **Kiểm tra trước khi xóa.** Xem đường dẫn và cuộn qua danh sách nếu có nhiều mục. Hộp thoại TurboFiles chọn sẵn nút Hủy. Một số ổ đĩa và lệnh Shell có thể bỏ qua Thùng rác. Hãy đọc kỹ cảnh báo của Windows.
 
-### Điểm mới trong v1.2.0
+### Thẻ và điều hướng
 
 ![Hai ngăn hiển thị Showcase và Exports](docs/images/dual.png)
 
@@ -61,14 +107,14 @@ Tiếng Anh là ngôn ngữ mặc định lần đầu. Dùng **EN / VI** để 
 
 [Xem xác nhận xóa một thư mục](docs/images/recycle.png) · [Logo ứng dụng](docs/images/logo.svg)
 
-Ảnh do chính TurboFiles v1.2.0 kết xuất với thư mục mẫu. Ảnh chỉ gồm vùng nội dung, không có thanh tiêu đề Windows.
+Ảnh do chính TurboFiles v1.4.0 kết xuất với thư mục mẫu. Ảnh chỉ gồm vùng nội dung, không có thanh tiêu đề Windows.
 
 ## Phím tắt
 
 | Phím | Chức năng |
 | --- | --- |
 | F6 / Tab | Bật hoặc tắt hai ngăn / chuyển ngăn |
-| Ctrl+Shift+D / Ctrl+Shift+P | Nhân đôi / ghim hoặc bỏ ghim thẻ |
+| Ctrl+Shift+D / Ctrl+Shift+P (mặc định) | Nhân đôi / ghim hoặc bỏ ghim thẻ |
 | Ctrl+Shift+C | Sao chép đường dẫn dạng văn bản |
 | Ctrl + phím dấu huyền | Mở Terminal |
 | Ctrl+T / Ctrl+W | Mở thẻ / đóng thẻ hoặc cửa sổ cuối |
@@ -89,23 +135,24 @@ Phím tắt thao tác tệp có hiệu lực khi danh sách có tiêu điểm. T
 
 ## Hiệu năng
 
-![So sánh hai phiên bản](docs/images/benchmark.png)
+![Đo ba cấu hình trên cùng máy](docs/images/benchmark.png)
 
-| Một ngăn | v1.1.0 | v1.2.0 | Mức giảm |
+| Một ngăn | v1.2.0 | v1.4.0 mặc định | v1.4.0 Developer |
 | --- | ---: | ---: | ---: |
-| System32, 5.127 mục | 9,47 ms | 8,87 ms | 6,3% |
-| 50.000 tệp văn bản trống | 51,44 ms | 41,52 ms | 19,3% |
-| RAM khi nhàn rỗi với 50.000 tệp | 29,43 MiB | 26,06 MiB | 11,5% |
+| System32, 5.127 mục | 7,74 ms | 7,47 ms | 7,55 ms |
+| 50.000 tệp văn bản trống | 33,98 ms | 33,63 ms | 33,74 ms |
+| RAM với System32 | 16,75 MiB | 16,90 MiB | 16,95 MiB |
+| RAM với 50.000 tệp | 26,65 MiB | 26,53 MiB | 25,96 MiB |
 
-![TurboFiles hiển thị thư mục 50.000 tệp](docs/images/large.png)
+![Thư mục 50.000 tệp](docs/images/large.png)
 
-[Thời gian từng lượt](docs/benchmark.csv) · [Số liệu RAM và CPU](docs/idle.csv)
+[Thời gian từng lượt](docs/benchmark.csv) · [Mẫu CPU và RAM](docs/idle.csv)
 
-Đo trên Windows x64, Intel Core i3-10105. Mỗi kết quả là trung vị 40 lượt qua bốn lần khởi chạy cho mỗi phiên bản, chạy xen kẽ và bỏ lượt làm nóng số 0. Thời gian gồm đọc danh sách, sắp xếp, lọc và vẽ các hàng đang hiển thị lên bộ đệm 1160 × 660. Phép đo loại trừ khởi động, trình bày lên màn hình và mở nội dung tệp. System32 dùng EXE v1.1.0 gốc. Với 50.000 tệp, bản v1.1.0 được biên dịch từ 5a1be24 và chỉ sửa thư mục đo để đọc TF_BENCH_DIR.
+Đo lại cả hai EXE phát hành trên cùng máy Windows x64, Intel Core i3-10105. Mỗi trung vị dùng 60 lượt qua sáu lần khởi chạy luân phiên cho từng cấu hình. Loại lượt làm nóng số 0. Phép đo gồm đọc danh sách, sắp xếp, lọc và vẽ hàng hiển thị vào bộ đệm 1160 × 660. Không tính khởi động, độ trễ màn hình và đọc nội dung tệp. Hai thư mục đo không chứa Git. Terminal đóng. Cấu hình Developer đo chi phí của giao diện đã bật, chưa tính tác vụ Git nền.
 
-Đo hai EXE phát hành cùng thư mục, chờ bốn giây rồi quan sát trong 12 giây. Bộ đếm không ghi nhận thêm thời gian CPU ở cả hai bản trong khoảng này. RAM là một mẫu bộ nhớ thường trú của tiến trình cho mỗi trường hợp. Kết quả phụ thuộc tải hệ thống và bộ nhớ đệm.
+RAM là một mẫu bộ nhớ thường trú sau bốn giây ổn định và 15 giây nhàn rỗi. Bộ đếm thời gian CPU của ứng dụng không tăng trong khoảng này, kể cả khi thử riêng một repo Git nhỏ. Phép đo không bao gồm tiến trình con và không chứng minh mức dùng CPU bằng 0. Chênh lệch nhỏ có thể do bộ nhớ đệm và tải hệ thống.
 
-Chạy `TurboFiles.exe --bench` từ thư mục tạm trống. Lệnh tạo hoặc ghi đè `rust.csv`, `light.bmp` và `dark.bmp`. Đặt `$env:TF_BENCH_DIR` thành đường dẫn tuyệt đối để thay System32. Thêm `--large-preview` để chụp thư mục đo, `--dual-preview` để chụp hai ngăn với thư mục mẫu có Exports hoặc `--notice-preview` để chụp xác nhận xóa.
+Chạy `TurboFiles.exe --bench` từ thư mục tạm. Lệnh ghi đè `rust.csv`, `light.bmp` và `dark.bmp`. Đặt `$env:TF_BENCH_DIR` thành đường dẫn tuyệt đối để thay System32. Thêm `--large-preview` để chụp thư mục đo. Khi bật Developer Mode, dùng `--palette-preview`, `--terminal-preview`, `--custom-preview` hoặc `--compare-preview` với hai tệp mẫu before.rs và after.rs.
 
 ## Biên dịch
 
@@ -118,7 +165,7 @@ cargo build --release --locked
 .\target\release\TurboFiles.exe
 ```
 
-Chạy `cargo test --release --locked -- --include-ignored` để kiểm tra cả Shell. Các bài thử bổ sung sẽ tải tiện ích đã cài đặt, mở rồi đóng menu Windows, đưa một tệp thử vào Thùng rác rồi khôi phục.
+Các bài thử bổ sung còn kiểm tra ConPTY, PowerShell và Git với repo tạm cục bộ. Chạy `cargo test --release --locked -- --include-ignored` để kiểm tra cả Shell. Các bài thử bổ sung sẽ tải tiện ích đã cài đặt, mở rồi đóng menu Windows, đưa một tệp thử vào Thùng rác rồi khôi phục.
 
 ## Giới hạn hiện tại
 

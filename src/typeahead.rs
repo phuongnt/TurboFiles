@@ -32,7 +32,7 @@ impl TypeAhead {
             return None;
         }
         let letter = ch.to_lowercase().collect::<String>();
-        let key = |i: usize| items[rows[i]].key.as_str();
+        let key = |i: usize| items[rows[i]].key.as_ref();
         let lead = lead.filter(|&i| i < rows.len());
         let lookup = |s: &str, start: usize| {
             (start..rows.len())
@@ -102,7 +102,7 @@ fn initials_prefix_and_wrap() {
     .map(|s| Entry {
         path: s.into(),
 
-        key: s.to_lowercase(),
+        key: s.to_lowercase().into_boxed_str(),
         dir: !s.contains('.'),
         hidden: false,
         size: 0,

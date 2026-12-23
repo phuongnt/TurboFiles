@@ -6,7 +6,7 @@ use std::{
 #[derive(Debug)]
 pub struct Entry {
     pub path: PathBuf,
-    pub key: String,
+    pub key: Box<str>,
     pub dir: bool,
     pub hidden: bool,
     pub size: u64,
@@ -71,7 +71,7 @@ pub fn scan(dir: &Path) -> io::Result<Vec<Entry>> {
                     let directory = data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0;
                     let time = data.ftLastWriteTime;
                     items.push(Entry {
-                        key,
+                        key: key.into_boxed_str(),
                         path,
                         dir: directory,
                         hidden: data.dwFileAttributes & FILE_ATTRIBUTE_HIDDEN != 0,
@@ -101,7 +101,7 @@ pub fn scan(dir: &Path) -> io::Result<Vec<Entry>> {
             let m = f.metadata()?;
             let name = f.file_name().to_string_lossy().into_owned();
             Ok(Entry {
-                key: name.to_lowercase(),
+                key: name.to_lowercase().into_boxed_str(),
                 path: f.path(),
                 dir: m.is_dir(),
                 hidden: m.file_attributes() & 2 != 0,
@@ -332,7 +332,7 @@ fn scan_metadata_and_unicode() -> io::Result<()> {
     let item = entries.iter().find(|e| e.path == file).unwrap();
     assert_eq!(item.size, 10);
     assert_eq!(item.time, fs::metadata(&file)?.last_write_time());
-    assert_eq!(item.key, "điện ảnh 🎥.txt");
+    assert_eq!(item.key.as_ref(), "điện ảnh 🎥.txt");
     assert!(entries.iter().any(|e| e.dir && e.path == dir));
     fs::remove_file(file)?;
     fs::remove_dir(dir)?;
